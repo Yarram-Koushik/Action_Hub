@@ -1,0 +1,518 @@
+import * as webpush from "web-push";
+import { and, eq, inArray, lte, ne } from "drizzle-orm";
+import { addHours } from "date-fns";
+import { getDb } from "@/db";
+import {
+  jobHistory,
+  jobs,
+  notificationLogs,
+  pushSubscriptions,
+  reminders,
+  tasks,
+  users,
+  type JobRecord,
+  type TaskRecord,
+  type UserRecord,
+} from "@/db/schema";
+import {
+  DEFAULT_TIMEZONE,
+  JOB_WAITING_STATUSES,
+  REMINDER_PRESETS,
+  type ReminderConfig,
+} from "./constants";
+import { formatDeadlineLabel } from "./timezone";
+
+let vapidConfigured = false;
+
+export function isVapidConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY &&
+      process.env.VAPID_PRIVATE_KEY &&
+      process.env.VAPID_SUBJECT
+  );
+}
+
+function ensureVapidSetup(): boolean {
+  if (vapidConfigured) return true;
+  if (!isVapidConfigured()) return false;
+
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT!,
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
+    process.env.VAPID_PRIVATE_KEY!
+  );
+  vapidConfigured = true;
+  return true;
+}
+
+function getOffsetMinutes(kind: ReminderConfig["kind"]): number {
+  const found = REMINDER_PRESETS.find((p) => p.kind === kind);
+  return found ? found.offsetMinutes : 0;
+}
+
+export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Promise<void> {
+  const db = await getDb();
+  const tz = user.timezone || DEFAULT_TIMEZONE;
+
+  // Cancel all currently pending/snoozed reminders for this task so edits stay clean
+  await db
+    .update(reminders)
+    .set({ status: "cancelled" })
+    .where(
+      and(
+        eq(reminders.taskId, task.id),
+        inArray(reminders.status, ["pending", "snoozed"])
+      )
+    );
+
+  if (task.status === "completed") {
+    return;
+  }
+
+  const now = new Date();
+  const offsets: ReminderConfig[] = Array.isArray(task.reminderOffsets)
+    ? task.reminderOffsets
+    : [];
+
+  const title =
+    task.priority === "Critical" || task.category === "Assignments"
+      ? "IMPORTANT TASK"
+      : "TASK REMINDER";
+
+  const whenLabel = task.dueAt ? formatDeadlineLabel(task.dueAt, tz) : "soon";
+  const body = `${task.title} is due ${whenLabel}. Don't forget to complete it.`;
+  const actionUrl = `/tasks?highlight=${task.id}`;
+
+  for (const config of offsets) {
+    let scheduledAt: Date | null = null;
+    if (config.kind === "custom" && config.customIso) {
+      const parsed = new Date(config.customIso);
+      if (!Number.isNaN(parsed.getTime())) scheduledAt = parsed;
+    } else if (task.dueAt) {
+      const offsetMins = getOffsetMinutes(config.kind);
+      scheduledAt = new Date(task.dueAt.getTime() - offsetMins * 60_000);
+    }
+
+    if (!scheduledAt) continue;
+
+    // If reminder is already more than 10 minutes in the past at creation/edit time, skip pre-reminders
+    if (scheduledAt.getTime() < now.getTime() - 10 * 60_000 && config.kind !== "at_time") {
+      continue;
+    }
+
+    const dedupeKey = `task:${task.id}:${config.kind}:${scheduledAt.toISOString()}`;
+
+    await db
+      .insert(reminders)
+      .values({
+        userId: user.id,
+        targetType: "task",
+        taskId: task.id,
+        kind: config.kind,
+        scheduledAt,
+        status: "pending",
+        title,
+        body,
+        actionUrl,
+        dedupeKey,
+      })
+      .onConflictDoNothing();
+  }
+}
+
+export async function syncJobReminders(job: JobRecord, user: UserRecord): Promise<void> {
+  const db = await getDb();
+  const tz = user.timezone || DEFAULT_TIMEZONE;
+
+  await db
+    .update(reminders)
+    .set({ status: "cancelled" })
+    .where(
+      and(
+        eq(reminders.jobId, job.id),
+        inArray(reminders.status, ["pending", "snoozed"])
+      )
+    );
+
+  const isWaiting = JOB_WAITING_STATUSES.includes(job.status as (typeof JOB_WAITING_STATUSES)[number]);
+  if (!isWaiting || !job.applicationDeadline) {
+    return;
+  }
+
+  const now = new Date();
+  const offsets: ReminderConfig[] =
+    Array.isArray(job.reminderOffsets) && job.reminderOffsets.length > 0
+      ? job.reminderOffsets
+      : [{ kind: "1d_before" }, { kind: "1h_before" }];
+
+  const deadlineLabel = formatDeadlineLabel(job.applicationDeadline, tz);
+  const title = "JOB APPLICATION REMINDER";
+  const body = `You saved a ${job.jobRole} opportunity at ${job.companyName}. You haven't applied yet. Deadline: ${deadlineLabel}. Open ActionHub and complete your application.`;
+  const actionUrl = `/jobs?highlight=${job.id}`;
+
+  for (const config of offsets) {
+    let scheduledAt: Date | null = null;
+    if (config.kind === "custom" && config.customIso) {
+      const parsed = new Date(config.customIso);
+      if (!Number.isNaN(parsed.getTime())) scheduledAt = parsed;
+    } else {
+      const offsetMins = getOffsetMinutes(config.kind);
+      scheduledAt = new Date(job.applicationDeadline.getTime() - offsetMins * 60_000);
+    }
+
+    if (!scheduledAt) continue;
+    if (scheduledAt.getTime() < now.getTime() - 10 * 60_000 && config.kind !== "at_time") {
+      continue;
+    }
+
+    const dedupeKey = `job:${job.id}:${config.kind}:${scheduledAt.toISOString()}`;
+
+    await db
+      .insert(reminders)
+      .values({
+        userId: user.id,
+        targetType: "job",
+        jobId: job.id,
+        kind: config.kind,
+        scheduledAt,
+        status: "pending",
+        title,
+        body,
+        actionUrl,
+        dedupeKey,
+      })
+      .onConflictDoNothing();
+  }
+}
+
+export async function deliverPushPayloadToUser(params: {
+  userId: string;
+  reminderId?: string;
+  title: string;
+  body: string;
+  actionUrl: string;
+  tag: string;
+}): Promise<{ delivered: number; failed: number; noSubscription: boolean }> {
+  const db = await getDb();
+  const subs = await db
+    .select()
+    .from(pushSubscriptions)
+    .where(
+      and(
+        eq(pushSubscriptions.userId, params.userId),
+        eq(pushSubscriptions.isActive, true)
+      )
+    );
+
+  if (subs.length === 0) {
+    await db.insert(notificationLogs).values({
+      userId: params.userId,
+      reminderId: params.reminderId ?? null,
+      title: params.title,
+      body: params.body,
+      actionUrl: params.actionUrl,
+      deliveryChannel: "in_app",
+      deliveryStatus: "no_subscription",
+      isRead: false,
+    });
+    return { delivered: 0, failed: 0, noSubscription: true };
+  }
+
+  const vapidReady = ensureVapidSetup();
+  if (!vapidReady) {
+    await db.insert(notificationLogs).values({
+      userId: params.userId,
+      reminderId: params.reminderId ?? null,
+      title: params.title,
+      body: params.body,
+      actionUrl: params.actionUrl,
+      deliveryChannel: "in_app",
+      deliveryStatus: "failed",
+      errorMessage: "VAPID keys are not configured on server",
+      isRead: false,
+    });
+    return { delivered: 0, failed: subs.length, noSubscription: false };
+  }
+
+  const payload = JSON.stringify({
+    title: params.title,
+    body: params.body,
+    url: params.actionUrl,
+    tag: params.tag,
+    reminderId: params.reminderId,
+    timestamp: Date.now(),
+  });
+
+  let delivered = 0;
+  let failed = 0;
+
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: {
+            p256dh: sub.p256dh,
+            auth: sub.auth,
+          },
+        },
+        payload,
+        { TTL: 60 * 60 * 12 }
+      );
+
+      delivered += 1;
+      await db
+        .update(pushSubscriptions)
+        .set({ lastSuccessAt: new Date(), lastError: null })
+        .where(eq(pushSubscriptions.id, sub.id));
+
+      await db.insert(notificationLogs).values({
+        userId: params.userId,
+        reminderId: params.reminderId ?? null,
+        subscriptionId: sub.id,
+        title: params.title,
+        body: params.body,
+        actionUrl: params.actionUrl,
+        deliveryChannel: "web_push",
+        deliveryStatus: "delivered",
+        isRead: false,
+      });
+    } catch (err: unknown) {
+      failed += 1;
+      const statusCode =
+        typeof err === "object" && err !== null && "statusCode" in err
+          ? Number((err as { statusCode?: number }).statusCode)
+          : 0;
+      const message = err instanceof Error ? err.message : "Push delivery failed";
+
+      if (statusCode === 404 || statusCode === 410) {
+        await db
+          .update(pushSubscriptions)
+          .set({ isActive: false, lastError: `Expired subscription (${statusCode})` })
+          .where(eq(pushSubscriptions.id, sub.id));
+      } else {
+        await db
+          .update(pushSubscriptions)
+          .set({ lastError: message })
+          .where(eq(pushSubscriptions.id, sub.id));
+      }
+
+      await db.insert(notificationLogs).values({
+        userId: params.userId,
+        reminderId: params.reminderId ?? null,
+        subscriptionId: sub.id,
+        title: params.title,
+        body: params.body,
+        actionUrl: params.actionUrl,
+        deliveryChannel: "web_push",
+        deliveryStatus: "failed",
+        errorMessage: message,
+        isRead: false,
+      });
+    }
+  }
+
+  return { delivered, failed, noSubscription: false };
+}
+
+export async function processDueReminders(): Promise<{
+  expiredJobs: number;
+  overdueQueued: number;
+  processedReminders: number;
+  pushDelivered: number;
+}> {
+  const db = await getDb();
+  const now = new Date();
+  let expiredJobs = 0;
+  let overdueQueued = 0;
+  let processedReminders = 0;
+  let pushDelivered = 0;
+
+  // 1. Auto-expire jobs past deadline unless manually overridden
+  const waitingJobs = await db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        inArray(jobs.status, JOB_WAITING_STATUSES),
+        eq(jobs.manualExpirationOverride, false),
+        lte(jobs.applicationDeadline, now)
+      )
+    );
+
+  for (const job of waitingJobs) {
+    const updated = await db
+      .update(jobs)
+      .set({ status: "Expired", updatedAt: now })
+      .where(and(eq(jobs.id, job.id), ne(jobs.status, "Expired")))
+      .returning();
+
+    if (updated[0]) {
+      expiredJobs += 1;
+      await db.insert(jobHistory).values({
+        jobId: job.id,
+        userId: job.userId,
+        eventType: "expired_auto",
+        fromStatus: job.status,
+        toStatus: "Expired",
+        note: "Automatically marked as Expired because the application deadline passed.",
+      });
+
+      // Cancel pending pre-deadline reminders for this expired job
+      await db
+        .update(reminders)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(reminders.jobId, job.id),
+            inArray(reminders.status, ["pending", "snoozed"])
+          )
+        );
+    }
+  }
+
+  // 2. Detect newly overdue pending tasks and ensure an initial overdue reminder is queued
+  const overdueTasks = await db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.status, "pending"), lte(tasks.dueAt, now)));
+
+  for (const task of overdueTasks) {
+    if (!task.dueAt) continue;
+    const dedupeKey = `task:${task.id}:overdue_initial:${task.dueAt.toISOString()}`;
+    const inserted = await db
+      .insert(reminders)
+      .values({
+        userId: task.userId,
+        targetType: "task",
+        taskId: task.id,
+        kind: "overdue_initial",
+        scheduledAt: task.dueAt,
+        status: "pending",
+        title: "OVERDUE TASK",
+        body: `"${task.title}" is now overdue. Open ActionHub to complete, snooze, or reschedule it.`,
+        actionUrl: `/tasks?highlight=${task.id}`,
+        dedupeKey,
+        followupIndex: 0,
+      })
+      .onConflictDoNothing()
+      .returning();
+
+    if (inserted[0]) {
+      overdueQueued += 1;
+    }
+  }
+
+  // 3. Re-activate snoozed reminders whose snooze window elapsed
+  await db
+    .update(reminders)
+    .set({ status: "pending", scheduledAt: now })
+    .where(and(eq(reminders.status, "snoozed"), lte(reminders.snoozedUntil, now)));
+
+  // 4. Fetch due pending reminders
+  const dueReminders = await db
+    .select()
+    .from(reminders)
+    .where(and(eq(reminders.status, "pending"), lte(reminders.scheduledAt, now)));
+
+  for (const rem of dueReminders) {
+    // Atomic claim to prevent duplicate delivery across concurrent runners
+    const claimed = await db
+      .update(reminders)
+      .set({ status: "sent", sentAt: now })
+      .where(and(eq(reminders.id, rem.id), eq(reminders.status, "pending")))
+      .returning();
+
+    if (!claimed[0]) continue;
+
+    // Verify target is still actionable before sending
+    let stillActionable = true;
+    if (rem.targetType === "task" && rem.taskId) {
+      const [t] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, rem.taskId))
+        .limit(1);
+      if (!t || t.status === "completed") stillActionable = false;
+    } else if (rem.targetType === "job" && rem.jobId) {
+      const [j] = await db
+        .select()
+        .from(jobs)
+        .where(eq(jobs.id, rem.jobId))
+        .limit(1);
+      if (!j || !JOB_WAITING_STATUSES.includes(j.status as (typeof JOB_WAITING_STATUSES)[number])) {
+        stillActionable = false;
+      }
+    }
+
+    if (!stillActionable) {
+      await db
+        .update(reminders)
+        .set({ status: "cancelled" })
+        .where(eq(reminders.id, rem.id));
+      continue;
+    }
+
+    processedReminders += 1;
+    const delivery = await deliverPushPayloadToUser({
+      userId: rem.userId,
+      reminderId: rem.id,
+      title: rem.title,
+      body: rem.body,
+      actionUrl: rem.actionUrl,
+      tag: rem.dedupeKey,
+    });
+    pushDelivered += delivery.delivered;
+
+    // 5. Schedule follow-up if task is overdue (or became overdue)
+    if (rem.targetType === "task" && rem.taskId) {
+      const [task] = await db
+        .select()
+        .from(tasks)
+        .where(eq(tasks.id, rem.taskId))
+        .limit(1);
+      const [owner] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, rem.userId))
+        .limit(1);
+
+      if (
+        task &&
+        owner &&
+        task.status === "pending" &&
+        task.dueAt &&
+        task.dueAt <= now &&
+        rem.followupIndex < owner.maxOverdueFollowups
+      ) {
+        const nextIndex = rem.followupIndex + 1;
+        const nextScheduled = addHours(now, owner.overdueFollowupHours || 4);
+        const followupDedupe = `task:${task.id}:followup:${task.dueAt.toISOString()}:${nextIndex}`;
+
+        await db
+          .insert(reminders)
+          .values({
+            userId: owner.id,
+            targetType: "task",
+            taskId: task.id,
+            kind: "overdue_followup",
+            scheduledAt: nextScheduled,
+            status: "pending",
+            title: "FOLLOW-UP REMINDER",
+            body: `Still pending: "${task.title}". Mark complete or reschedule in ActionHub.`,
+            actionUrl: `/tasks?highlight=${task.id}`,
+            dedupeKey: followupDedupe,
+            followupIndex: nextIndex,
+          })
+          .onConflictDoNothing();
+      }
+    }
+  }
+
+  return {
+    expiredJobs,
+    overdueQueued,
+    processedReminders,
+    pushDelivered,
+  };
+}

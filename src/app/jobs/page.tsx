@@ -4,13 +4,14 @@ import React, { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Briefcase,
-  CheckCircle2,
+  ChevronDown,
   Clock,
   ExternalLink,
   History,
   Link as LinkIcon,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from "lucide-react";
@@ -50,8 +51,6 @@ interface JobItem {
   manualExpirationOverride: boolean;
   appliedAt: string | null;
   reminderOffsets: ReminderConfig[];
-  linkedTaskCount: number;
-  pendingTaskCount: number;
 }
 
 interface JobHistoryEntry {
@@ -63,14 +62,6 @@ interface JobHistoryEntry {
   createdAt: string;
 }
 
-interface LinkedTaskSummary {
-  id: string;
-  title: string;
-  status: string;
-  priority: string;
-  dueAt: string | null;
-}
-
 export default function JobsPage() {
   const { user, refreshTrigger, triggerRefresh } = useAuth();
   const { toast } = useToast();
@@ -78,25 +69,24 @@ export default function JobsPage() {
   const [jobsList, setJobsList] = useState<JobItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [viewMode, setViewMode] = useState<"waiting" | "applied" | "all">("waiting");
+  const [showFilters, setShowFilters] = useState(false);
   const [sourceFilter, setSourceFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"deadline" | "discovered">("deadline");
-  const [applyTodayOnly, setApplyTodayOnly] = useState(false);
 
-  // Quick Add Bar (URL + Company Name)
+  // Quick Save bar
   const [quickUrl, setQuickUrl] = useState("");
   const [quickCompany, setQuickCompany] = useState("");
   const [quickAdding, setQuickAdding] = useState(false);
 
-  // Detail / Edit Drawer
+  // Detail Drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingJob, setEditingJob] = useState<JobItem | null>(null);
   const [history, setHistory] = useState<JobHistoryEntry[]>([]);
-  const [linkedTasks, setLinkedTasks] = useState<LinkedTaskSummary[]>([]);
-  const [newLinkedTaskTitle, setNewLinkedTaskTitle] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Form fields
   const [companyName, setCompanyName] = useState("");
   const [jobRole, setJobRole] = useState("");
   const [jobUrl, setJobUrl] = useState("");
@@ -121,16 +111,22 @@ export default function JobsPage() {
     let active = true;
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
-    if (statusFilter !== "all") params.set("status", statusFilter);
     if (sourceFilter !== "all") params.set("source", sourceFilter);
     params.set("sort", sortBy);
-    if (applyTodayOnly) params.set("applyToday", "true");
+    if (viewMode === "waiting") params.set("applyToday", "true");
 
     fetch(`/api/jobs?${params.toString()}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (active && data) {
-          setJobsList(data.jobs || []);
+          let rows: JobItem[] = data.jobs || [];
+          if (viewMode === "applied") {
+            rows = rows.filter(
+              (j) =>
+                !JOB_WAITING_STATUSES.includes(j.status) && j.status !== "Expired"
+            );
+          }
+          setJobsList(rows);
           setNowMs(Date.now());
         }
       })
@@ -141,7 +137,7 @@ export default function JobsPage() {
     return () => {
       active = false;
     };
-  }, [search, statusFilter, sourceFilter, sortBy, applyTodayOnly, refreshTrigger]);
+  }, [search, viewMode, sourceFilter, sortBy, refreshTrigger]);
 
   async function handleQuickAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -159,15 +155,15 @@ export default function JobsPage() {
       });
       const data = await res.json();
       if (res.status === 409) {
-        toast("Duplicate link detected — this job is already in your inbox", "info");
+        toast("Already saved in your Job Inbox", "info");
         if (data.existingJob) openJobDrawer(data.existingJob);
         return;
       }
       if (!res.ok) {
-        toast(data.error || "Failed to save job", "error");
+        toast(data.error || "Could not save job", "error");
         return;
       }
-      toast(`Saved ${data.job.companyName} (${data.job.sourcePlatform})`, "success");
+      toast(`Saved ${data.job.companyName}!`, "success");
       setQuickUrl("");
       setQuickCompany("");
       triggerRefresh();
@@ -179,7 +175,7 @@ export default function JobsPage() {
   function openNewJobDrawer() {
     setEditingJob(null);
     setHistory([]);
-    setLinkedTasks([]);
+    setShowAdvanced(false);
     setCompanyName("");
     setJobRole("");
     setJobUrl("");
@@ -198,6 +194,7 @@ export default function JobsPage() {
 
   async function openJobDrawer(job: JobItem) {
     setEditingJob(job);
+    setShowAdvanced(false);
     setCompanyName(job.companyName);
     setJobRole(job.jobRole);
     setJobUrl(job.jobUrl);
@@ -225,7 +222,6 @@ export default function JobsPage() {
     if (res.ok) {
       const detail = await res.json();
       setHistory(detail.history || []);
-      setLinkedTasks(detail.linkedTasks || []);
     }
   }
 
@@ -264,10 +260,7 @@ export default function JobsPage() {
         return;
       }
 
-      toast(
-        editingJob ? "Job opportunity updated" : "Job opportunity added",
-        "success"
-      );
+      toast(editingJob ? "Job updated" : "Job saved!", "success");
       setDrawerOpen(false);
       triggerRefresh();
     } finally {
@@ -282,7 +275,7 @@ export default function JobsPage() {
       body: JSON.stringify({ status: nextStatus }),
     });
     if (res.ok) {
-      toast(`Status updated to ${nextStatus}`, "success");
+      toast(`Updated to ${nextStatus}`, "success");
       triggerRefresh();
     }
   }
@@ -296,28 +289,6 @@ export default function JobsPage() {
     }
   }
 
-  async function handleAddLinkedTask() {
-    if (!editingJob || !newLinkedTaskTitle.trim()) return;
-    const res = await fetch("/api/tasks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: newLinkedTaskTitle.trim(),
-        category: "Job Applications",
-        priority: "High",
-        linkedJobId: editingJob.id,
-        url: editingJob.jobUrl,
-      }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setLinkedTasks((prev) => [data.task, ...prev]);
-      setNewLinkedTaskTitle("");
-      toast("Linked task added", "success");
-      triggerRefresh();
-    }
-  }
-
   function toggleReminderOffset(kind: ReminderConfig["kind"]) {
     setReminderOffsets((prev) =>
       prev.some((r) => r.kind === kind)
@@ -326,14 +297,10 @@ export default function JobsPage() {
     );
   }
 
-  const applyTodayJobs = jobsList.filter((j) =>
-    JOB_WAITING_STATUSES.includes(j.status as (typeof JOB_WAITING_STATUSES)[number])
-  );
-
   function getUrgencyBadge(job: JobItem) {
     if (job.status === "Expired") {
       return (
-        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-red-500/12 text-red-500">
+        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-red-500/12 text-red-500">
           Expired
         </span>
       );
@@ -341,18 +308,11 @@ export default function JobsPage() {
     if (!job.applicationDeadline) return null;
     const diffHours =
       (new Date(job.applicationDeadline).getTime() - nowMs) / 3_600_000;
-    if (diffHours < 0 && JOB_WAITING_STATUSES.includes(job.status)) {
-      return (
-        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-500">
-          Overdue
-        </span>
-      );
-    }
     if (diffHours >= 0 && diffHours <= 48 && JOB_WAITING_STATUSES.includes(job.status)) {
       return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500">
-          <AlertTriangle className="w-2.5 h-2.5" />
-          Closing Soon
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-500">
+          <AlertTriangle className="w-3 h-3" />
+          Soon
         </span>
       );
     }
@@ -360,32 +320,32 @@ export default function JobsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Job Inbox</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Job Inbox</h1>
           <p className="text-xs text-[var(--text-muted)]">
-            Capture opportunities from Instagram, LinkedIn, WhatsApp & portals before deadlines expire.
+            Save links before you forget them
           </p>
         </div>
         <button
           type="button"
           onClick={openNewJobDrawer}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition"
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition"
         >
           <Plus className="w-4 h-4" />
-          Add Job Opportunity
+          Add Job
         </button>
       </div>
 
-      {/* Quick 2-Field Job Capture Bar */}
+      {/* Simple 2-Field Quick Save */}
       <form
         onSubmit={handleQuickAdd}
-        className="surface-card rounded-2xl p-3.5 flex flex-col md:flex-row gap-2.5 items-stretch md:items-center"
+        className="surface-card rounded-3xl p-3.5 flex flex-col sm:flex-row gap-2.5"
       >
         <div className="relative flex-1">
-          <LinkIcon className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-3" />
+          <LinkIcon className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-3" />
           <input
             type="text"
             required
@@ -396,8 +356,8 @@ export default function JobsPage() {
               const inferred = inferCompanyFromUrl(v);
               if (inferred && !quickCompany) setQuickCompany(inferred);
             }}
-            placeholder="Paste job URL (Instagram, LinkedIn, Naukri, WhatsApp...)"
-            className="w-full rounded-xl pl-8 pr-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
+            placeholder="Paste job link (Instagram, LinkedIn...)"
+            className="w-full rounded-2xl pl-10 pr-3 py-2.5 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
           />
         </div>
         <input
@@ -406,115 +366,75 @@ export default function JobsPage() {
           value={quickCompany}
           onChange={(e) => setQuickCompany(e.target.value)}
           placeholder="Company name"
-          className="md:w-52 rounded-xl px-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
+          className="sm:w-44 rounded-2xl px-3.5 py-2.5 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
         />
         <button
           type="submit"
           disabled={quickAdding}
-          className="px-4 py-2 rounded-xl text-xs font-medium bg-[var(--bg-elevated)] hover:bg-indigo-600 hover:text-white border border-[var(--border-subtle)] transition disabled:opacity-50"
+          className="px-5 py-2.5 rounded-2xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition disabled:opacity-50"
         >
-          {quickAdding ? "Saving..." : "Quick Save"}
+          {quickAdding ? "Saving..." : "Save"}
         </button>
       </form>
 
-      {/* Apply Today Highlight Strip */}
-      {applyTodayJobs.length > 0 && (
-        <section className="surface-card rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-indigo-500" />
-              <h2 className="text-sm font-semibold">
-                Apply Today ({applyTodayJobs.length} waiting)
-              </h2>
-            </div>
+      {/* 3 Simple Tabs + Search */}
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="grid grid-cols-3 p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-medium sm:w-72 shrink-0">
+          {(
+            [
+              { key: "waiting", label: "To Apply" },
+              { key: "applied", label: "Applied" },
+              { key: "all", label: "All" },
+            ] as const
+          ).map((tab) => (
             <button
+              key={tab.key}
               type="button"
-              onClick={() => setApplyTodayOnly((v) => !v)}
-              className={`text-xs px-2.5 py-1 rounded-lg border transition ${
-                applyTodayOnly
-                  ? "bg-indigo-600 text-white border-indigo-600"
-                  : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              onClick={() => setViewMode(tab.key)}
+              className={`py-2 rounded-xl transition ${
+                viewMode === tab.key
+                  ? "bg-indigo-600 text-white shadow-xs"
+                  : "text-[var(--text-secondary)]"
               }`}
             >
-              {applyTodayOnly ? "Showing Apply Today Only" : "Filter Table to Waiting"}
+              {tab.label}
             </button>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-1">
-            {applyTodayJobs.slice(0, 5).map((job) => (
-              <div
-                key={job.id}
-                className="min-w-[250px] max-w-[270px] rounded-xl p-3 bg-[var(--bg-elevated)]/65 border border-[var(--border-subtle)] flex flex-col justify-between gap-2.5 shrink-0"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold truncate">
-                      {job.companyName}
-                    </span>
-                    {getUrgencyBadge(job)}
-                  </div>
-                  <p className="text-xs text-[var(--text-secondary)] truncate">
-                    {job.jobRole}
-                  </p>
-                  <p className="text-[11px] font-mono text-[var(--text-muted)]">
-                    {job.sourcePlatform} ·{" "}
-                    {formatDeadlineLabel(job.applicationDeadline, tz)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <a
-                    href={job.jobUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)]"
-                  >
-                    Open Link
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickStatus(job.id, "Applied")}
-                    className="flex-1 py-1.5 rounded-lg text-[11px] font-medium bg-indigo-600 hover:bg-indigo-500 text-white"
-                  >
-                    Mark Applied
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Search & Filters */}
-      <div className="flex flex-col md:flex-row gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-3" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search company, role, location, notes..."
-            className="w-full rounded-xl pl-8 pr-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
-          />
+          ))}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:flex gap-2">
-          <select
-            aria-label="Filter by job status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl px-2.5 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+
+        <div className="flex gap-2 flex-1">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3.5 top-2.5" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search company or role..."
+              className="w-full rounded-2xl pl-10 pr-3 py-2 text-sm bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className={`px-3 rounded-2xl border flex items-center gap-1.5 text-xs ${
+              showFilters
+                ? "border-indigo-500 text-indigo-500 bg-indigo-500/10"
+                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
+            }`}
+            aria-label="Filter options"
           >
-            <option value="all">All Statuses</option>
-            {JOB_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {showFilters && (
+        <div className="grid grid-cols-2 gap-2.5">
           <select
             aria-label="Filter by source platform"
             value={sourceFilter}
             onChange={(e) => setSourceFilter(e.target.value)}
-            className="rounded-xl px-2.5 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+            className="rounded-2xl px-3 py-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
           >
             <option value="all">All Sources</option>
             {JOB_SOURCES.map((s) => (
@@ -527,196 +447,117 @@ export default function JobsPage() {
             aria-label="Sort jobs"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as "deadline" | "discovered")}
-            className="col-span-2 sm:col-span-1 rounded-xl px-2.5 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+            className="rounded-2xl px-3 py-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
           >
             <option value="deadline">Sort: Deadline</option>
-            <option value="discovered">Sort: Date Added</option>
+            <option value="discovered">Sort: Recently Added</option>
           </select>
         </div>
-      </div>
+      )}
 
-      {/* Job Table (Desktop) & Cards (Mobile) */}
+      {/* Clean Card List */}
       {loading ? (
-        <div className="h-48 rounded-2xl surface-card animate-pulse" />
+        <div className="h-44 rounded-3xl surface-card animate-pulse" />
       ) : jobsList.length === 0 ? (
-        <div className="surface-card rounded-2xl p-10 text-center space-y-2">
-          <Briefcase className="w-6 h-6 text-[var(--text-muted)] mx-auto" />
-          <p className="text-sm font-medium">No job opportunities match your filters</p>
+        <div className="surface-card rounded-3xl p-10 text-center space-y-2">
+          <Briefcase className="w-8 h-8 text-[var(--text-muted)] mx-auto" />
+          <p className="text-sm font-medium">No jobs here yet</p>
           <p className="text-xs text-[var(--text-muted)]">
-            Paste any job link above to save it in seconds.
+            Paste any job link above to save it in one tap.
           </p>
         </div>
       ) : (
-        <>
-          <div className="hidden md:block surface-card rounded-2xl overflow-hidden">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border-subtle)] text-[11px] uppercase tracking-wider text-[var(--text-muted)] bg-[var(--bg-elevated)]/40">
-                  <th className="py-2.5 px-4 font-medium">Company & Role</th>
-                  <th className="py-2.5 px-3 font-medium">Source</th>
-                  <th className="py-2.5 px-3 font-medium">Deadline</th>
-                  <th className="py-2.5 px-3 font-medium">Status</th>
-                  <th className="py-2.5 px-4 font-medium text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
-                {jobsList.map((job) => (
-                  <tr
-                    key={job.id}
-                    onClick={() => openJobDrawer(job)}
-                    className="hover:bg-[var(--bg-elevated)]/45 cursor-pointer transition"
-                  >
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{job.companyName}</span>
-                        {getUrgencyBadge(job)}
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {job.jobRole}
-                        {job.location ? ` · ${job.location}` : ""}
-                        {job.salary ? ` · ${job.salary}` : ""}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 text-xs text-[var(--text-secondary)]">
-                      {job.sourcePlatform}
-                    </td>
-                    <td className="py-3 px-3 text-xs font-mono text-[var(--text-secondary)]">
-                      {formatDeadlineLabel(job.applicationDeadline, tz)}
-                    </td>
-                    <td
-                      className="py-3 px-3"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <select
-                        value={job.status}
-                        onChange={(e) =>
-                          handleQuickStatus(job.id, e.target.value as JobStatus)
-                        }
-                        className={`text-xs font-medium px-2 py-1 rounded-lg border bg-transparent ${
-                          JOB_STATUS_COLORS[job.status]
-                        }`}
-                      >
-                        {JOB_STATUSES.map((s) => (
-                          <option key={s} value={s} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td
-                      className="py-3 px-4 text-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        <a
-                          href={job.jobUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]"
-                        >
-                          Open
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => openJobDrawer(job)}
-                          className="px-2.5 py-1 rounded-lg text-xs border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]"
-                        >
-                          Details
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile Card List */}
-          <div className="md:hidden space-y-2.5">
-            {jobsList.map((job) => (
-              <div
-                key={job.id}
-                onClick={() => openJobDrawer(job)}
-                className="surface-card rounded-2xl p-3.5 space-y-2.5"
-              >
-                <div className="flex items-start justify-between gap-2">
+        <div className="space-y-3">
+          {jobsList.map((job) => (
+            <div
+              key={job.id}
+              onClick={() => openJobDrawer(job)}
+              className="surface-card rounded-3xl p-4 hover:border-[var(--border-strong)] cursor-pointer transition space-y-3"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="w-11 h-11 rounded-2xl bg-indigo-500/12 text-indigo-500 flex items-center justify-center shrink-0 font-semibold text-sm">
+                    {job.companyName.slice(0, 2).toUpperCase()}
+                  </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold truncate">{job.companyName}</p>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-base font-semibold truncate">
+                        {job.companyName}
+                      </p>
                       {getUrgencyBadge(job)}
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] truncate">
-                      {job.jobRole}
+                      {job.jobRole} · {job.sourcePlatform}
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                      {formatDeadlineLabel(job.applicationDeadline, tz)}
                     </p>
                   </div>
-                  <span
-                    className={`text-[10px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${
-                      JOB_STATUS_COLORS[job.status]
-                    }`}
-                  >
-                    {job.status}
-                  </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                  <span>{job.sourcePlatform}</span>
-                  <span className="font-mono">
-                    {formatDeadlineLabel(job.applicationDeadline, tz)}
-                  </span>
-                </div>
-                <div
-                  className="flex items-center gap-2 pt-1"
-                  onClick={(e) => e.stopPropagation()}
+
+                <span
+                  className={`text-[11px] font-medium px-2.5 py-1 rounded-full border shrink-0 whitespace-nowrap ${
+                    JOB_STATUS_COLORS[job.status]
+                  }`}
                 >
-                  <a
-                    href={job.jobUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-lg text-xs border border-[var(--border-subtle)]"
-                  >
-                    Open Link <ExternalLink className="w-3 h-3" />
-                  </a>
-                  {JOB_WAITING_STATUSES.includes(job.status) && (
-                    <button
-                      type="button"
-                      onClick={() => handleQuickStatus(job.id, "Applied")}
-                      className="flex-1 py-2 rounded-lg text-xs font-medium bg-indigo-600 text-white"
-                    >
-                      Mark Applied
-                    </button>
-                  )}
-                </div>
+                  {job.status}
+                </span>
               </div>
-            ))}
-          </div>
-        </>
+
+              <div
+                className="flex items-center gap-2 pt-1"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <a
+                  href={job.jobUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-2xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-elevated)]"
+                >
+                  Open Link
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                {JOB_WAITING_STATUSES.includes(job.status) && (
+                  <button
+                    type="button"
+                    onClick={() => handleQuickStatus(job.id, "Applied")}
+                    className="flex-1 py-2.5 rounded-2xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition"
+                  >
+                    Mark Applied
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
       )}
 
-      {/* Job Detail / Edit Drawer */}
+      {/* Clean Slide-Over Drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs">
-          <div className="w-full max-w-xl bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] h-full flex flex-col shadow-2xl pt-safe">
-            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
-              <h3 className="text-sm font-semibold">
-                {editingJob ? `${editingJob.companyName} — Details` : "Add Job Opportunity"}
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] h-full flex flex-col shadow-2xl pt-safe">
+            <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
+              <h3 className="text-base font-semibold">
+                {editingJob ? editingJob.companyName : "Add Job"}
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {editingJob && (
                   <button
                     type="button"
                     onClick={() => handleDeleteJob(editingJob.id)}
-                    className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-500 hover:bg-[var(--bg-elevated)]"
-                    title="Delete job"
+                    className="p-2 rounded-xl text-[var(--text-muted)] hover:text-rose-500"
+                    aria-label="Delete job"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-5 h-5" />
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setDrawerOpen(false)}
-                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  className="p-2 rounded-xl text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  aria-label="Close"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
@@ -725,88 +566,54 @@ export default function JobsPage() {
               onSubmit={handleSaveDrawer}
               className="flex-1 overflow-y-auto p-5 space-y-4 pb-safe"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Company Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={companyName}
-                    onChange={(e) => setCompanyName(e.target.value)}
-                    className="w-full rounded-lg px-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Job Role
-                  </label>
-                  <input
-                    type="text"
-                    value={jobRole}
-                    onChange={(e) => setJobRole(e.target.value)}
-                    placeholder="Data Analyst"
-                    className="w-full rounded-lg px-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                  />
-                </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Company Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  className="w-full rounded-2xl px-4 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                />
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Job Application URL *
+                  Role
                 </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={jobUrl}
-                    onChange={(e) => {
-                      setJobUrl(e.target.value);
-                      if (!editingJob) {
-                        setSourcePlatform(detectSourceFromUrl(e.target.value));
-                      }
-                    }}
-                    className="flex-1 rounded-lg px-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                  />
-                  {jobUrl && (
-                    <a
-                      href={jobUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center px-3 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] text-xs"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
+                <input
+                  type="text"
+                  value={jobRole}
+                  onChange={(e) => setJobRole(e.target.value)}
+                  placeholder="e.g. Data Analyst"
+                  className="w-full rounded-2xl px-4 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Job Link *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={jobUrl}
+                  onChange={(e) => setJobUrl(e.target.value)}
+                  className="w-full rounded-2xl px-4 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Source Platform
-                  </label>
-                  <select
-                    value={sourcePlatform}
-                    onChange={(e) => setSourcePlatform(e.target.value as JobSource)}
-                    className="w-full rounded-lg px-2.5 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                  >
-                    {JOB_SOURCES.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Application Status
+                    Status
                   </label>
                   <select
                     value={status}
                     onChange={(e) => setStatus(e.target.value as JobStatus)}
-                    className="w-full rounded-lg px-2.5 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   >
                     {JOB_STATUSES.map((s) => (
                       <option key={s} value={s}>
@@ -815,192 +622,172 @@ export default function JobsPage() {
                     ))}
                   </select>
                 </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[var(--text-secondary)]">
+                    Source
+                  </label>
+                  <select
+                    value={sourcePlatform}
+                    onChange={(e) => setSourcePlatform(e.target.value as JobSource)}
+                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                  >
+                    {JOB_SOURCES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Application Deadline
+                    Deadline Date
                   </label>
                   <input
                     type="date"
                     value={deadlineDate}
                     onChange={(e) => setDeadlineDate(e.target.value)}
-                    className="w-full rounded-lg px-2.5 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
-                    Deadline Time (IST)
+                    Time
                   </label>
                   <input
                     type="time"
                     value={deadlineTime}
                     onChange={(e) => setDeadlineTime(e.target.value)}
-                    className="w-full rounded-lg px-2.5 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={manualOverride}
-                  onChange={(e) => setManualOverride(e.target.checked)}
-                  className="rounded border-[var(--border-strong)]"
-                />
-                Manual expiration override (keep open even after deadline passes)
-              </label>
+              {/* Expandable More Details & History */}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-500"
+                >
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform ${
+                      showAdvanced ? "rotate-180" : ""
+                    }`}
+                  />
+                  {showAdvanced
+                    ? "Hide extra details"
+                    : "Salary, reminders, notes & history"}
+                </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Location"
-                  className="rounded-lg px-3 py-2 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                />
-                <input
-                  type="text"
-                  value={salary}
-                  onChange={(e) => setSalary(e.target.value)}
-                  placeholder="Salary (optional)"
-                  className="rounded-lg px-3 py-2 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                />
-                <input
-                  type="text"
-                  value={experienceRequirement}
-                  onChange={(e) => setExperienceRequirement(e.target.value)}
-                  placeholder="Experience req."
-                  className="rounded-lg px-3 py-2 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                />
-              </div>
+                {showAdvanced && (
+                  <div className="mt-3 space-y-4 p-4 rounded-2xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="Location"
+                        className="rounded-xl px-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                      />
+                      <input
+                        type="text"
+                        value={salary}
+                        onChange={(e) => setSalary(e.target.value)}
+                        placeholder="Salary"
+                        className="rounded-xl px-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                      />
+                      <input
+                        type="text"
+                        value={experienceRequirement}
+                        onChange={(e) =>
+                          setExperienceRequirement(e.target.value)
+                        }
+                        placeholder="Experience"
+                        className="rounded-xl px-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                      />
+                    </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Push Reminder Schedule
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {REMINDER_PRESETS.map((preset) => {
-                    const active = reminderOffsets.some(
-                      (r) => r.kind === preset.kind
-                    );
-                    return (
-                      <button
-                        key={preset.kind}
-                        type="button"
-                        onClick={() => toggleReminderOffset(preset.kind)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] border transition ${
-                          active
-                            ? "bg-indigo-600 text-white border-indigo-600"
-                            : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-[var(--text-secondary)]">
+                        Reminders
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {REMINDER_PRESETS.map((preset) => {
+                          const active = reminderOffsets.some(
+                            (r) => r.kind === preset.kind
+                          );
+                          return (
+                            <button
+                              key={preset.kind}
+                              type="button"
+                              onClick={() => toggleReminderOffset(preset.kind)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] border ${
+                                active
+                                  ? "bg-indigo-600 text-white border-indigo-600"
+                                  : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-[var(--text-secondary)]">
-                  Job Description / Notes
-                </label>
-                <textarea
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Requirements, recruiter details, resume version..."
-                  className="w-full rounded-lg px-3 py-2 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                />
+                    <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                      <input
+                        type="checkbox"
+                        checked={manualOverride}
+                        onChange={(e) => setManualOverride(e.target.checked)}
+                      />
+                      Keep open even after deadline passes
+                    </label>
+
+                    <textarea
+                      rows={2}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Notes..."
+                      className="w-full rounded-xl px-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                    />
+
+                    {editingJob && history.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2">
+                        <p className="text-xs font-semibold flex items-center gap-1.5">
+                          <History className="w-3.5 h-3.5" />
+                          History
+                        </p>
+                        {history.map((h) => (
+                          <div
+                            key={h.id}
+                            className="text-[11px] flex justify-between gap-2 text-[var(--text-secondary)]"
+                          >
+                            <span>
+                              <strong>{h.toStatus || h.eventType}</strong>
+                              {h.note ? ` — ${h.note}` : ""}
+                            </span>
+                            <span className="font-mono text-[var(--text-muted)] shrink-0 inline-flex items-center gap-1">
+                              <Clock className="w-2.5 h-2.5" />
+                              {formatInTz(h.createdAt, "MMM d", tz)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <button
                 type="submit"
                 disabled={saving}
-                className="w-full py-2.5 rounded-xl text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition disabled:opacity-50"
+                className="w-full py-3.5 rounded-2xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition disabled:opacity-50"
               >
-                {saving
-                  ? "Saving..."
-                  : editingJob
-                  ? "Save Job Changes"
-                  : "Save Job Opportunity"}
+                {saving ? "Saving..." : "Save Changes"}
               </button>
-
-              {editingJob && (
-                <>
-                  {/* Linked Tasks */}
-                  <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
-                    <h4 className="text-xs font-semibold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-indigo-500" />
-                      Linked Tasks ({linkedTasks.length})
-                    </h4>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={newLinkedTaskTitle}
-                        onChange={(e) => setNewLinkedTaskTitle(e.target.value)}
-                        placeholder="Add follow-up or prep task for this job..."
-                        className="flex-1 rounded-lg px-2.5 py-1.5 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleAddLinkedTask}
-                        className="px-3 py-1.5 rounded-lg text-xs border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]"
-                      >
-                        Add
-                      </button>
-                    </div>
-                    {linkedTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)]/60"
-                      >
-                        <span
-                          className={
-                            t.status === "completed"
-                              ? "line-through text-[var(--text-muted)]"
-                              : ""
-                          }
-                        >
-                          {t.title}
-                        </span>
-                        <span className="text-[10px] font-mono text-[var(--text-muted)]">
-                          {t.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Application History Timeline */}
-                  <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
-                    <h4 className="text-xs font-semibold flex items-center gap-1.5">
-                      <History className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                      Application History
-                    </h4>
-                    <div className="space-y-2">
-                      {history.map((h) => (
-                        <div
-                          key={h.id}
-                          className="text-xs flex items-start justify-between gap-2 text-[var(--text-secondary)]"
-                        >
-                          <div>
-                            <span className="font-medium text-[var(--text-primary)]">
-                              {h.toStatus || h.eventType}
-                            </span>
-                            {h.note && <span className="ml-1.5">— {h.note}</span>}
-                          </div>
-                          <span className="text-[10px] font-mono text-[var(--text-muted)] shrink-0 inline-flex items-center gap-1">
-                            <Clock className="w-2.5 h-2.5" />
-                            {formatInTz(h.createdAt, "MMM d, h:mm a", tz)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </>
-              )}
             </form>
           </div>
         </div>

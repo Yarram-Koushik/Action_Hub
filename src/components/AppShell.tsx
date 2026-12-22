@@ -194,6 +194,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex-1 md:pl-60 flex flex-col min-w-0">
+        {/* Top Utility Header */}
+        <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/85 backdrop-blur-md pt-safe">
+          <div className="h-14 px-4 md:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Link href="/" className="md:hidden inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-600 text-white shrink-0">
+                <Zap className="w-4 h-4" />
+              </Link>
+              <h2 className="text-sm font-semibold truncate">{currentTitle}</h2>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCaptureOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] transition"
+              >
+                <Plus className="w-3.5 h-3.5 text-indigo-500" />
+                <span className="hidden sm:inline">Capture</span>
+              </button>
+              <NotificationCenter />
+              <Link
+                href="/settings"
+                className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                aria-label="Settings"
+              >
+                <Settings className="w-4 h-4 text-[var(--text-secondary)]" />
+              </Link>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+                aria-label="Toggle theme"
+              >
+                {resolvedTheme === "dark" ? (
+                  <Sun className="w-4 h-4 text-[var(--text-secondary)]" />
+                ) : (
+                  <Moon className="w-4 h-4 text-[var(--text-secondary)]" />
+                )}
+              </button>
+            </div>
+          </div>
+        </header>
+
         {user.isDemo && (
           <div className="bg-indigo-600/12 border-b border-indigo-500/20 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2">
             <span className="text-indigo-600 dark:text-indigo-300 font-medium">
@@ -219,47 +262,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         )}
-
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-20 h-14 px-4 md:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/85 backdrop-blur-md flex items-center justify-between gap-3 pt-safe">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Link href="/" className="md:hidden inline-flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-600 text-white shrink-0">
-              <Zap className="w-4 h-4" />
-            </Link>
-            <h2 className="text-sm font-semibold truncate">{currentTitle}</h2>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCaptureOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] transition"
-            >
-              <Plus className="w-3.5 h-3.5 text-indigo-500" />
-              <span className="hidden sm:inline">Capture</span>
-            </button>
-            <NotificationCenter />
-            <Link
-              href="/settings"
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-              aria-label="Settings"
-            >
-              <Settings className="w-4 h-4 text-[var(--text-secondary)]" />
-            </Link>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
-              aria-label="Toggle theme"
-            >
-              {resolvedTheme === "dark" ? (
-                <Sun className="w-4 h-4 text-[var(--text-secondary)]" />
-              ) : (
-                <Moon className="w-4 h-4 text-[var(--text-secondary)]" />
-              )}
-            </button>
-          </div>
-        </header>
 
         <main className="flex-1 px-4 py-5 md:px-8 md:py-6 pb-24 md:pb-10 max-w-6xl w-full mx-auto">
           {children}

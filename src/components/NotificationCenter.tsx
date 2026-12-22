@@ -128,7 +128,7 @@ export function NotificationCenter() {
             className="fixed inset-0 z-40 bg-black/20 md:bg-transparent"
             onClick={() => setOpen(false)}
           />
-          <div className="fixed inset-x-3 top-14 md:absolute md:inset-x-auto md:right-0 md:top-11 z-50 md:w-96 rounded-2xl surface-card shadow-xl overflow-hidden flex flex-col max-h-[80vh]">
+          <div className="fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+3.75rem)] md:absolute md:inset-x-auto md:right-0 md:top-11 z-50 md:w-96 rounded-2xl surface-card shadow-xl overflow-hidden flex flex-col max-h-[80vh]">
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold">Reminders & Alerts</h3>

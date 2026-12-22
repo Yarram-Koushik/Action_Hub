@@ -613,7 +613,7 @@ export default function TasksPage() {
       {/* Task Create / Edit Drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-xs">
-          <div className="w-full max-w-lg bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] h-full flex flex-col shadow-2xl">
+          <div className="w-full max-w-lg bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] h-full flex flex-col shadow-2xl pt-safe">
             <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
               <h3 className="text-sm font-semibold">
                 {editingTask ? "Edit Task" : "New Task"}

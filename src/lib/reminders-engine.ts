@@ -1,6 +1,6 @@
 import * as webpush from "web-push";
 import { and, eq, inArray, lte, ne } from "drizzle-orm";
-import { addHours } from "date-fns";
+import { addHours, addMinutes } from "date-fns";
 import { getDb } from "@/db";
 import {
   jobHistory,
@@ -18,6 +18,7 @@ import {
   DEFAULT_TIMEZONE,
   JOB_WAITING_STATUSES,
   REMINDER_PRESETS,
+  formatFrequencyLabel,
   type ReminderConfig,
 } from "./constants";
 import { formatDeadlineLabel } from "./timezone";
@@ -70,9 +71,12 @@ export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Pro
   }
 
   const now = new Date();
-  const offsets: ReminderConfig[] = Array.isArray(task.reminderOffsets)
-    ? task.reminderOffsets
-    : [];
+  const offsets: ReminderConfig[] =
+    Array.isArray(task.reminderOffsets) && task.reminderOffsets.length > 0
+      ? task.reminderOffsets
+      : task.dueAt
+      ? [{ kind: "at_time" }]
+      : [];
 
   const title =
     task.priority === "Critical" || task.category === "Assignments"
@@ -80,7 +84,7 @@ export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Pro
       : "TASK REMINDER";
 
   const whenLabel = task.dueAt ? formatDeadlineLabel(task.dueAt, tz) : "soon";
-  const body = `${task.title} is due ${whenLabel}. Don't forget to complete it.`;
+  const body = `${task.title} — scheduled for ${whenLabel}.`;
   const actionUrl = `/tasks?highlight=${task.id}`;
 
   for (const config of offsets) {
@@ -135,7 +139,8 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
     );
 
   const isWaiting = JOB_WAITING_STATUSES.includes(job.status as (typeof JOB_WAITING_STATUSES)[number]);
-  if (!isWaiting || !job.applicationDeadline) {
+  const anchorAt = job.remindAt || job.applicationDeadline;
+  if (!isWaiting || !anchorAt) {
     return;
   }
 
@@ -143,11 +148,14 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
   const offsets: ReminderConfig[] =
     Array.isArray(job.reminderOffsets) && job.reminderOffsets.length > 0
       ? job.reminderOffsets
-      : [{ kind: "1d_before" }, { kind: "1h_before" }];
+      : [{ kind: "at_time" }];
 
-  const deadlineLabel = formatDeadlineLabel(job.applicationDeadline, tz);
+  const whenLabel = formatDeadlineLabel(anchorAt, tz);
   const title = "JOB APPLICATION REMINDER";
-  const body = `You saved a ${job.jobRole} opportunity at ${job.companyName}. You haven't applied yet. Deadline: ${deadlineLabel}. Open ActionHub and complete your application.`;
+  const body =
+    job.jobRole && job.jobRole !== "Open Position" && job.jobRole !== "Saved Link"
+      ? `Apply: ${job.jobRole} at ${job.companyName} (${job.sourcePlatform}). Scheduled: ${whenLabel}.`
+      : `Saved ${job.sourcePlatform} job link (${job.companyName}). Scheduled: ${whenLabel}. Open ActionHub to apply!`;
   const actionUrl = `/jobs?highlight=${job.id}`;
 
   for (const config of offsets) {
@@ -157,7 +165,7 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
       if (!Number.isNaN(parsed.getTime())) scheduledAt = parsed;
     } else {
       const offsetMins = getOffsetMinutes(config.kind);
-      scheduledAt = new Date(job.applicationDeadline.getTime() - offsetMins * 60_000);
+      scheduledAt = new Date(anchorAt.getTime() - offsetMins * 60_000);
     }
 
     if (!scheduledAt) continue;
@@ -372,6 +380,7 @@ export async function processDueReminders(): Promise<{
   }
 
   // 2. Detect newly overdue pending tasks and ensure an initial overdue reminder is queued
+  //    only if no at_time / repeat / overdue reminder already exists for this task.
   const overdueTasks = await db
     .select()
     .from(tasks)
@@ -379,7 +388,22 @@ export async function processDueReminders(): Promise<{
 
   for (const task of overdueTasks) {
     if (!task.dueAt) continue;
-    const dedupeKey = `task:${task.id}:overdue_initial:${task.dueAt.toISOString()}`;
+
+    const existingForTask = await db
+      .select({ id: reminders.id })
+      .from(reminders)
+      .where(
+        and(
+          eq(reminders.taskId, task.id),
+          inArray(reminders.kind, ["at_time", "overdue_initial", "repeat_followup"]),
+          inArray(reminders.status, ["pending", "sent", "snoozed"])
+        )
+      )
+      .limit(1);
+
+    if (existingForTask[0]) continue;
+
+    const dedupeKey = `task:${task.id}:overdue_initial:${task.updatedAt.toISOString()}`;
     const inserted = await db
       .insert(reminders)
       .values({
@@ -464,7 +488,7 @@ export async function processDueReminders(): Promise<{
     });
     pushDelivered += delivery.delivered;
 
-    // 5. Schedule follow-up if task is overdue (or became overdue)
+    // 5. Schedule follow-up / repeat frequency if task or job is still active
     if (rem.targetType === "task" && rem.taskId) {
       const [task] = await db
         .select()
@@ -477,34 +501,102 @@ export async function processDueReminders(): Promise<{
         .where(eq(users.id, rem.userId))
         .limit(1);
 
-      if (
-        task &&
-        owner &&
-        task.status === "pending" &&
-        task.dueAt &&
-        task.dueAt <= now &&
-        rem.followupIndex < owner.maxOverdueFollowups
-      ) {
-        const nextIndex = rem.followupIndex + 1;
-        const nextScheduled = addHours(now, owner.overdueFollowupHours || 4);
-        const followupDedupe = `task:${task.id}:followup:${task.dueAt.toISOString()}:${nextIndex}`;
+      if (task && owner && task.status === "pending") {
+        const freqMins = task.reminderFrequencyMinutes || 0;
+        const atOrPastDue = !task.dueAt || task.dueAt.getTime() <= now.getTime() + 60_000;
 
-        await db
-          .insert(reminders)
-          .values({
-            userId: owner.id,
-            targetType: "task",
-            taskId: task.id,
-            kind: "overdue_followup",
-            scheduledAt: nextScheduled,
-            status: "pending",
-            title: "FOLLOW-UP REMINDER",
-            body: `Still pending: "${task.title}". Mark complete or reschedule in ActionHub.`,
-            actionUrl: `/tasks?highlight=${task.id}`,
-            dedupeKey: followupDedupe,
-            followupIndex: nextIndex,
-          })
-          .onConflictDoNothing();
+        if (freqMins > 0 && atOrPastDue && rem.followupIndex < 30) {
+          const nextIndex = rem.followupIndex + 1;
+          const nextScheduled = addMinutes(now, freqMins);
+          const repeatDedupe = `task:${task.id}:repeat:${task.updatedAt.toISOString()}:${nextIndex}`;
+          const freqLabel = formatFrequencyLabel(freqMins);
+
+          await db
+            .insert(reminders)
+            .values({
+              userId: owner.id,
+              targetType: "task",
+              taskId: task.id,
+              kind: "repeat_followup",
+              scheduledAt: nextScheduled,
+              status: "pending",
+              title: "TASK REMINDER",
+              body: `${task.title} (${freqLabel}). Open ActionHub to mark Done.`,
+              actionUrl: `/tasks?highlight=${task.id}`,
+              dedupeKey: repeatDedupe,
+              followupIndex: nextIndex,
+            })
+            .onConflictDoNothing();
+        } else if (
+          freqMins === 0 &&
+          task.dueAt &&
+          task.dueAt <= now &&
+          rem.followupIndex < owner.maxOverdueFollowups
+        ) {
+          const nextIndex = rem.followupIndex + 1;
+          const nextScheduled = addHours(now, owner.overdueFollowupHours || 4);
+          const followupDedupe = `task:${task.id}:followup:${task.dueAt.toISOString()}:${nextIndex}`;
+
+          await db
+            .insert(reminders)
+            .values({
+              userId: owner.id,
+              targetType: "task",
+              taskId: task.id,
+              kind: "overdue_followup",
+              scheduledAt: nextScheduled,
+              status: "pending",
+              title: "FOLLOW-UP REMINDER",
+              body: `Still pending: "${task.title}". Mark complete or reschedule in ActionHub.`,
+              actionUrl: `/tasks?highlight=${task.id}`,
+              dedupeKey: followupDedupe,
+              followupIndex: nextIndex,
+            })
+            .onConflictDoNothing();
+        }
+      }
+    } else if (rem.targetType === "job" && rem.jobId) {
+      const [job] = await db
+        .select()
+        .from(jobs)
+        .where(eq(jobs.id, rem.jobId))
+        .limit(1);
+
+      if (
+        job &&
+        JOB_WAITING_STATUSES.includes(
+          job.status as (typeof JOB_WAITING_STATUSES)[number]
+        ) &&
+        job.reminderFrequencyMinutes > 0 &&
+        rem.followupIndex < 30
+      ) {
+        const anchorAt = job.remindAt || job.applicationDeadline;
+        const atOrPastAnchor =
+          !anchorAt || anchorAt.getTime() <= now.getTime() + 60_000;
+
+        if (atOrPastAnchor) {
+          const nextIndex = rem.followupIndex + 1;
+          const nextScheduled = addMinutes(now, job.reminderFrequencyMinutes);
+          const repeatDedupe = `job:${job.id}:repeat:${job.updatedAt.toISOString()}:${nextIndex}`;
+          const freqLabel = formatFrequencyLabel(job.reminderFrequencyMinutes);
+
+          await db
+            .insert(reminders)
+            .values({
+              userId: job.userId,
+              targetType: "job",
+              jobId: job.id,
+              kind: "repeat_followup",
+              scheduledAt: nextScheduled,
+              status: "pending",
+              title: "JOB REMINDER",
+              body: `Still waiting to apply: ${job.companyName} (${job.sourcePlatform}) · ${freqLabel}. Open ActionHub to apply!`,
+              actionUrl: `/jobs?highlight=${job.id}`,
+              dedupeKey: repeatDedupe,
+              followupIndex: nextIndex,
+            })
+            .onConflictDoNothing();
+        }
       }
     }
   }

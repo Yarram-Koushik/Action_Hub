@@ -73,6 +73,28 @@ export const REMINDER_PRESETS = [
   { kind: "1d_before", label: "1 day before", offsetMinutes: 1440 },
 ] as const;
 
+export const FREQUENCY_OPTIONS = [
+  { minutes: 0, label: "Once (No repeat)" },
+  { minutes: 10, label: "Every 10 minutes" },
+  { minutes: 15, label: "Every 15 minutes" },
+  { minutes: 30, label: "Every 30 minutes" },
+  { minutes: 45, label: "Every 45 minutes" },
+  { minutes: 60, label: "Every 1 hour" },
+  { minutes: 120, label: "Every 2 hours" },
+  { minutes: 180, label: "Every 3 hours" },
+] as const;
+
+export function formatFrequencyLabel(minutes: number | null | undefined): string {
+  if (!minutes || minutes <= 0) return "";
+  const preset = FREQUENCY_OPTIONS.find((f) => f.minutes === minutes);
+  if (preset) return preset.label;
+  if (minutes % 60 === 0) {
+    const hrs = minutes / 60;
+    return `Every ${hrs} hour${hrs > 1 ? "s" : ""}`;
+  }
+  return `Every ${minutes} min`;
+}
+
 export type ReminderKind =
   | "at_time"
   | "15m_before"

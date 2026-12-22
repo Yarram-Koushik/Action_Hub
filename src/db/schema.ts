@@ -41,6 +41,10 @@ export const jobs = pgTable(
       .defaultNow()
       .notNull(),
     applicationDeadline: timestamp("application_deadline", { withTimezone: true }),
+    remindAt: timestamp("remind_at", { withTimezone: true }),
+    reminderFrequencyMinutes: integer("reminder_frequency_minutes")
+      .default(0)
+      .notNull(),
     location: text("location"),
     salary: text("salary"),
     experienceRequirement: text("experience_requirement"),
@@ -100,6 +104,9 @@ export const tasks = pgTable(
     reminderOffsets: jsonb("reminder_offsets")
       .$type<ReminderConfig[]>()
       .default([])
+      .notNull(),
+    reminderFrequencyMinutes: integer("reminder_frequency_minutes")
+      .default(0)
       .notNull(),
     recurrence: text("recurrence").default("none").notNull(),
     status: text("status").default("pending").notNull(),

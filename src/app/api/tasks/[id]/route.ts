@@ -38,6 +38,7 @@ const patchTaskSchema = z.object({
   dueDate: z.string().nullable().optional(),
   dueTime: z.string().nullable().optional(),
   reminderOffsets: z.array(reminderConfigSchema).optional(),
+  reminderFrequencyMinutes: z.number().int().min(0).max(1440).optional(),
   recurrence: z.enum(RECURRENCE_OPTIONS).optional(),
   status: z.enum(["pending", "completed"]).optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
@@ -125,6 +126,9 @@ export async function PATCH(
     if (parsed.data.isFocus !== undefined) updates.isFocus = parsed.data.isFocus;
     if (parsed.data.reminderOffsets !== undefined) {
       updates.reminderOffsets = parsed.data.reminderOffsets;
+    }
+    if (parsed.data.reminderFrequencyMinutes !== undefined) {
+      updates.reminderFrequencyMinutes = parsed.data.reminderFrequencyMinutes;
     }
 
     if (parsed.data.dueDate !== undefined || parsed.data.dueTime !== undefined) {

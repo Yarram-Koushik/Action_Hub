@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BarChart3,
   Briefcase,
   CalendarDays,
   CheckSquare,
@@ -32,7 +31,6 @@ const NAV_ITEMS = [
   { href: "/jobs", label: "Jobs", icon: Briefcase },
   { href: "/tasks", label: "Tasks", icon: CheckSquare },
   { href: "/calendar", label: "Calendar", icon: CalendarDays },
-  { href: "/analytics", label: "Stats", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -42,7 +40,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { toast } = useToast();
   const pathname = usePathname();
   const [captureOpen, setCaptureOpen] = useState(false);
-  const [captureDefaultTab, setCaptureDefaultTab] = useState<"task" | "job">("job");
   const [resettingDemo, setResettingDemo] = useState(false);
 
   useEffect(() => {
@@ -67,11 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const onOpenCapture = (e: Event) => {
-      const detail = (e as CustomEvent<{ tab?: "task" | "job" }>).detail;
-      if (detail?.tab) setCaptureDefaultTab(detail.tab);
-      setCaptureOpen(true);
-    };
+    const onOpenCapture = () => setCaptureOpen(true);
     window.addEventListener("actionhub:open-capture", onOpenCapture);
     return () => window.removeEventListener("actionhub:open-capture", onOpenCapture);
   }, []);
@@ -133,14 +126,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="p-4">
           <button
             type="button"
-            onClick={() => {
-              setCaptureDefaultTab("job");
-              setCaptureOpen(true);
-            }}
+            onClick={() => setCaptureOpen(true)}
             className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition"
           >
             <Plus className="w-5 h-5" />
-            Quick Add
+            Create Action
           </button>
         </div>
 
@@ -203,7 +193,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className="flex-1 md:pl-64 flex flex-col min-w-0">
-        {/* Clean Minimal Sticky Top Header */}
+        {/* Minimal Sticky Top Header */}
         <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/90 backdrop-blur-md pt-safe">
           <div className="h-14 px-4 md:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -261,17 +251,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        <main className="flex-1 px-4 py-5 md:px-8 md:py-7 pb-28 md:pb-12 max-w-4xl w-full mx-auto">
+        <main className="flex-1 px-4 py-5 md:px-8 md:py-7 pb-28 md:pb-12 max-w-4xl w-full mx-auto flex flex-col">
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Tab Bar with Large Clear Icons */}
+      {/* Clean 4-Tab Mobile Bottom Bar (Today, Jobs, Tasks, Calendar) */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-safe">
-        <div className="grid grid-cols-5 items-center h-16 px-1">
+        <div className="grid grid-cols-4 items-center h-16 px-2">
           <Link
             href="/"
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 ${
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 transition ${
               pathname === "/"
                 ? "text-indigo-500 font-semibold"
                 : "text-[var(--text-muted)]"
@@ -282,7 +272,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/jobs"
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 ${
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 transition ${
               pathname === "/jobs"
                 ? "text-indigo-500 font-semibold"
                 : "text-[var(--text-muted)]"
@@ -291,22 +281,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Briefcase className="w-6 h-6" />
             <span>Jobs</span>
           </Link>
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                setCaptureDefaultTab("job");
-                setCaptureOpen(true);
-              }}
-              className="w-13 h-13 -mt-3 rounded-2xl bg-indigo-600 text-white shadow-lg flex items-center justify-center active:scale-95 transition"
-              aria-label="Quick Add"
-            >
-              <Plus className="w-7 h-7" />
-            </button>
-          </div>
           <Link
             href="/tasks"
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 ${
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 transition ${
               pathname === "/tasks"
                 ? "text-indigo-500 font-semibold"
                 : "text-[var(--text-muted)]"
@@ -317,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
           <Link
             href="/calendar"
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 ${
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] py-1 transition ${
               pathname === "/calendar"
                 ? "text-indigo-500 font-semibold"
                 : "text-[var(--text-muted)]"
@@ -332,7 +309,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {captureOpen && (
         <QuickCaptureModal
           open={captureOpen}
-          defaultTab={captureDefaultTab}
           onClose={() => setCaptureOpen(false)}
         />
       )}

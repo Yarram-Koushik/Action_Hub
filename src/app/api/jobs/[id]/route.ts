@@ -29,6 +29,10 @@ const patchJobSchema = z.object({
   applicationDeadline: z.string().nullable().optional(),
   deadlineDate: z.string().nullable().optional(),
   deadlineTime: z.string().nullable().optional(),
+  remindAt: z.string().nullable().optional(),
+  remindDate: z.string().nullable().optional(),
+  remindTime: z.string().nullable().optional(),
+  reminderFrequencyMinutes: z.number().int().min(0).max(1440).optional(),
   location: z.string().trim().max(120).nullable().optional(),
   salary: z.string().trim().max(120).nullable().optional(),
   experienceRequirement: z.string().trim().max(120).nullable().optional(),
@@ -129,6 +133,9 @@ export async function PATCH(
     if (parsed.data.reminderOffsets !== undefined) {
       updates.reminderOffsets = parsed.data.reminderOffsets;
     }
+    if (parsed.data.reminderFrequencyMinutes !== undefined) {
+      updates.reminderFrequencyMinutes = parsed.data.reminderFrequencyMinutes;
+    }
 
     if (parsed.data.jobUrl !== undefined) {
       const cleanUrl = sanitizeUrl(parsed.data.jobUrl);
@@ -168,6 +175,25 @@ export async function PATCH(
         updates.applicationDeadline = zonedDateTimeToUtc(
           parsed.data.deadlineDate,
           parsed.data.deadlineTime || "23:59",
+          user.timezone
+        );
+      }
+    }
+
+    if (parsed.data.remindAt !== undefined) {
+      if (parsed.data.remindAt === null || parsed.data.remindAt === "") {
+        updates.remindAt = null;
+      } else {
+        const r = new Date(parsed.data.remindAt);
+        if (!Number.isNaN(r.getTime())) updates.remindAt = r;
+      }
+    } else if (parsed.data.remindDate !== undefined) {
+      if (!parsed.data.remindDate) {
+        updates.remindAt = null;
+      } else {
+        updates.remindAt = zonedDateTimeToUtc(
+          parsed.data.remindDate,
+          parsed.data.remindTime || "18:00",
           user.timezone
         );
       }

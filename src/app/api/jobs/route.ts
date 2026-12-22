@@ -10,6 +10,7 @@ import { syncJobReminders } from "@/lib/reminders-engine";
 import { zonedDateTimeToUtc } from "@/lib/timezone";
 import {
   detectSourceFromUrl,
+  inferCompanyFromUrl,
   normalizeJobUrl,
   sanitizeUrl,
 } from "@/lib/url-utils";
@@ -27,13 +28,17 @@ const reminderConfigSchema = z.object({
 });
 
 const createJobSchema = z.object({
-  companyName: z.string().trim().min(1, "Company name is required").max(140),
+  companyName: z.string().trim().max(140).optional(),
   jobRole: z.string().trim().max(160).optional(),
   jobUrl: z.string().trim().min(3, "Job URL is required").max(1000),
   sourcePlatform: z.enum(JOB_SOURCES).optional(),
   applicationDeadline: z.string().nullable().optional(),
   deadlineDate: z.string().nullable().optional(),
   deadlineTime: z.string().nullable().optional(),
+  remindAt: z.string().nullable().optional(),
+  remindDate: z.string().nullable().optional(),
+  remindTime: z.string().nullable().optional(),
+  reminderFrequencyMinutes: z.number().int().min(0).max(1440).optional(),
   location: z.string().trim().max(120).nullable().optional(),
   salary: z.string().trim().max(120).nullable().optional(),
   experienceRequirement: z.string().trim().max(120).nullable().optional(),
@@ -172,8 +177,25 @@ export async function POST(req: Request) {
       );
     }
 
+    let remindAtObj: Date | null = null;
+    if (parsed.data.remindAt) {
+      const r = new Date(parsed.data.remindAt);
+      if (!Number.isNaN(r.getTime())) remindAtObj = r;
+    } else if (parsed.data.remindDate) {
+      remindAtObj = zonedDateTimeToUtc(
+        parsed.data.remindDate,
+        parsed.data.remindTime || "18:00",
+        user.timezone
+      );
+    }
+
     const detectedSource =
       parsed.data.sourcePlatform || detectSourceFromUrl(cleanUrl);
+    const resolvedCompany =
+      parsed.data.companyName?.trim() ||
+      inferCompanyFromUrl(cleanUrl) ||
+      `${detectedSource} Job`;
+    const resolvedRole = parsed.data.jobRole?.trim() || "Saved Link";
     const status = parsed.data.status || "Saved";
     const isApplied = [
       "Applied",
@@ -186,12 +208,14 @@ export async function POST(req: Request) {
       .insert(jobs)
       .values({
         userId: user.id,
-        companyName: parsed.data.companyName,
-        jobRole: parsed.data.jobRole?.trim() || "Open Position",
+        companyName: resolvedCompany,
+        jobRole: resolvedRole,
         jobUrl: cleanUrl,
         normalizedUrl,
         sourcePlatform: detectedSource,
         applicationDeadline: deadlineDateObj,
+        remindAt: remindAtObj,
+        reminderFrequencyMinutes: parsed.data.reminderFrequencyMinutes ?? 0,
         location: parsed.data.location || null,
         salary: parsed.data.salary || null,
         experienceRequirement: parsed.data.experienceRequirement || null,
@@ -199,10 +223,13 @@ export async function POST(req: Request) {
         status,
         manualExpirationOverride: parsed.data.manualExpirationOverride ?? false,
         appliedAt: isApplied ? new Date() : null,
-        reminderOffsets: parsed.data.reminderOffsets ?? [
-          { kind: "1d_before" },
-          { kind: "1h_before" },
-        ],
+        reminderOffsets:
+          parsed.data.reminderOffsets ??
+          (remindAtObj
+            ? [{ kind: "at_time" }]
+            : deadlineDateObj
+            ? [{ kind: "1d_before" }, { kind: "1h_before" }]
+            : []),
       })
       .returning();
 

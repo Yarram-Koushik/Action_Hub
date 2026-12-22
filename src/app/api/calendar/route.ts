@@ -48,24 +48,32 @@ export async function GET() {
         url: t.url,
         description: t.description,
         linkedJobId: t.linkedJobId,
+        reminderFrequencyMinutes: t.reminderFrequencyMinutes,
       })),
     ...userJobs
-      .filter((j) => j.applicationDeadline)
-      .map((j) => ({
-        id: `job-${j.id}`,
-        entityId: j.id,
-        kind: "job" as const,
-        title: `${j.companyName} — ${j.jobRole}`,
-        category: "Job Applications" as const,
-        priority: j.status === "Expired" ? "Low" : "High",
-        status: j.status,
-        dateStr: utcToZonedDateStr(j.applicationDeadline, tz),
-        timeStr: utcToZonedTimeStr(j.applicationDeadline, tz),
-        isoAt: j.applicationDeadline!.toISOString(),
-        url: j.jobUrl,
-        description: j.notes,
-        sourcePlatform: j.sourcePlatform,
-      })),
+      .filter((j) => j.remindAt || j.applicationDeadline)
+      .map((j) => {
+        const targetAt = (j.remindAt || j.applicationDeadline)!;
+        return {
+          id: `job-${j.id}`,
+          entityId: j.id,
+          kind: "job" as const,
+          title:
+            j.jobRole && j.jobRole !== "Saved Link" && j.jobRole !== "Open Position"
+              ? `${j.companyName} — ${j.jobRole}`
+              : j.companyName,
+          category: "Job Applications" as const,
+          priority: j.status === "Expired" ? "Low" : "High",
+          status: j.status,
+          dateStr: utcToZonedDateStr(targetAt, tz),
+          timeStr: utcToZonedTimeStr(targetAt, tz),
+          isoAt: targetAt.toISOString(),
+          url: j.jobUrl,
+          description: j.notes,
+          sourcePlatform: j.sourcePlatform,
+          reminderFrequencyMinutes: j.reminderFrequencyMinutes,
+        };
+      }),
     ...userReminders.map((r) => ({
       id: `rem-${r.id}`,
       entityId: r.id,

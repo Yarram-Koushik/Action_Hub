@@ -226,16 +226,15 @@ export function parseQuickCaptureInput(
     jobRole = applyForMatch[2].trim();
   }
 
-  const isJob =
-    Boolean(url && (sourcePlatform !== "Other" || /\b(job|apply|intern|role|career|hiring)\b/i.test(rawText))) ||
-    (category === "Job Applications" && Boolean(url));
+  // Any pasted URL defaults to a Job link unless explicitly marked as an assignment/task note
+  const isJob = Boolean(url);
 
   const title =
     cleanedTitle ||
     (companyName && jobRole
       ? `Apply for ${jobRole} at ${companyName}`
       : url
-      ? `Review ${sourcePlatform} opportunity`
+      ? `${sourcePlatform} Job Link`
       : rawText);
 
   if (!dateFound && timeFound) {
@@ -266,8 +265,9 @@ export function parseQuickCaptureInput(
     kind: isJob ? "job" : "task",
     rawText,
     title,
-    companyName: companyName || (isJob ? "Unknown Company" : ""),
-    jobRole: jobRole || (isJob ? cleanedTitle || "Role TBD" : ""),
+    companyName:
+      companyName || (isJob ? `${sourcePlatform} Job` : ""),
+    jobRole: jobRole || (isJob ? cleanedTitle || "Saved Link" : ""),
     url,
     sourcePlatform,
     category,

@@ -258,7 +258,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
 
           {/* 2. Date & Time */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                 Date
@@ -268,11 +268,11 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
                 required
                 value={dateStr}
                 onChange={(e) => setDateStr(e.target.value)}
-                className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
+                className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                 Time
@@ -282,7 +282,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
                 required
                 value={timeStr}
                 onChange={(e) => setTimeStr(e.target.value)}
-                className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
+                className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
               />
             </div>
           </div>

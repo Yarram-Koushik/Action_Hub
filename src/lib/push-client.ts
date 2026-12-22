@@ -38,11 +38,38 @@ export async function registerActionHubSW(): Promise<ServiceWorkerRegistration |
     return null;
   }
   try {
-    const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-    return reg;
+    await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    return await navigator.serviceWorker.ready;
   } catch (err) {
     console.error("Service Worker registration failed:", err);
     return null;
+  }
+}
+
+export async function syncExistingPushSubscription(): Promise<boolean> {
+  if (!isPushSupported() || Notification.permission !== "granted") {
+    return false;
+  }
+  try {
+    const reg = await registerActionHubSW();
+    if (!reg) return false;
+    const existing = await reg.pushManager.getSubscription();
+    if (!existing) return false;
+    const subJson = existing.toJSON();
+    if (!subJson.endpoint || !subJson.keys?.p256dh || !subJson.keys?.auth) {
+      return false;
+    }
+    const res = await fetch("/api/push/subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        endpoint: subJson.endpoint,
+        keys: subJson.keys,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -50,7 +77,7 @@ export async function subscribeDeviceToPush(deviceLabel?: string) {
   if (!isPushSupported()) {
     throw new Error(
       isIosDevice() && !isStandalonePwa()
-        ? "On iPhone, add ActionHub to your Home Screen via Safari Share -> Add to Home Screen first, then open it from the Home Screen icon to enable notifications."
+        ? "On iPhone, tap Safari Share -> Add to Home Screen first, then open ActionHub from the Home Screen icon."
         : "Push notifications are not supported in this browser."
     );
   }
@@ -58,11 +85,14 @@ export async function subscribeDeviceToPush(deviceLabel?: string) {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     throw new Error(
-      "Notification permission was denied. Enable notifications in browser or iPhone Settings."
+      "Notification permission was denied. Enable notifications in iPhone Settings."
     );
   }
 
-  const reg = (await registerActionHubSW()) || (await navigator.serviceWorker.ready);
+  const reg = await registerActionHubSW();
+  if (!reg) {
+    throw new Error("Service worker could not start. Refresh and try again.");
+  }
 
   const keyRes = await fetch("/api/push/vapid-key");
   const keyData = await keyRes.json();
@@ -71,14 +101,18 @@ export async function subscribeDeviceToPush(deviceLabel?: string) {
   }
 
   let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
+  let subJson = sub?.toJSON();
+  if (!sub || !subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
     });
+    subJson = sub.toJSON();
   }
 
-  const subJson = sub.toJSON();
   const saveRes = await fetch("/api/push/subscriptions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

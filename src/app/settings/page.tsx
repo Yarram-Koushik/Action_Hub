@@ -24,6 +24,7 @@ import {
   isPushSupported,
   isStandalonePwa,
   subscribeDeviceToPush,
+  syncExistingPushSubscription,
 } from "@/lib/push-client";
 import {
   isAlarmSoundEnabled,
@@ -44,6 +45,7 @@ export default function SettingsPage() {
   const { toast } = useToast();
 
   const [subs, setSubs] = useState<PushSubRecord[]>([]);
+  const [loadingSubs, setLoadingSubs] = useState(true);
   const [clientEnv, setClientEnv] = useState({
     origin: "",
     pushReady: false,
@@ -62,17 +64,21 @@ export default function SettingsPage() {
   // User preferences
   const [name, setName] = useState(user?.name || "");
   const [timezone, setTimezone] = useState(user?.timezone || "Asia/Kolkata");
-  const [followupHours, setFollowupHours] = useState(
-    user?.overdueFollowupHours ?? 4
-  );
   const [savingSettings, setSavingSettings] = useState(false);
 
   const loadSubs = useCallback(async () => {
-    const res = await fetch("/api/push/subscriptions", { cache: "no-store" });
-    if (res.ok) {
-      const data = await res.json();
-      setSubs(data.subscriptions || []);
+    try {
+      const res = await fetch("/api/push/subscriptions", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        const list: PushSubRecord[] = data.subscriptions || [];
+        setSubs(list);
+        return list;
+      }
+    } finally {
+      setLoadingSubs(false);
     }
+    return [];
   }, []);
 
   useEffect(() => {
@@ -90,19 +96,25 @@ export default function SettingsPage() {
       setAlarmSoundOn(isAlarmSoundEnabled());
     });
 
-    fetch("/api/push/subscriptions", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active && data) setSubs(data.subscriptions || []);
-      })
-      .catch(() => {});
+    loadSubs().then(async (list) => {
+      if (!active) return;
+      // If browser/iPhone already granted permission, auto-sync its push subscription to this account
+      if (list.length === 0 && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        const synced = await syncExistingPushSubscription();
+        if (synced && active) {
+          await loadSubs();
+        }
+      }
+    });
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadSubs]);
 
-  const { origin, pushReady, iosDevice, standalone, permissionState } = clientEnv;
+  const { origin, pushReady, iosDevice, standalone } = clientEnv;
+  const activeSubs = subs.filter((s) => s.isActive);
+  const isConnected = activeSubs.length > 0;
 
   async function handleEnablePush() {
     setSubscribing(true);
@@ -112,11 +124,11 @@ export default function SettingsPage() {
         ...prev,
         permissionState: Notification.permission,
       }));
-      toast("Push notifications enabled!", "success");
+      toast("This device is now connected for notifications!", "success");
       await loadSubs();
     } catch (err) {
       toast(
-        err instanceof Error ? err.message : "Could not enable push",
+        err instanceof Error ? err.message : "Could not enable notifications",
         "error"
       );
     } finally {
@@ -130,11 +142,13 @@ export default function SettingsPage() {
       const res = await fetch("/api/push/test", { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        toast(data.error || "Test push failed", "error");
+        toast(data.error || "Could not send test notification", "error");
         return;
       }
       toast(
-        data.ok ? "Test notification sent!" : "Check device status",
+        data.ok
+          ? "Test notification sent! Check your iPhone banner."
+          : "Notification delivery failed — try tapping Connect This Phone again.",
         data.ok ? "success" : "error"
       );
       await loadSubs();
@@ -148,7 +162,7 @@ export default function SettingsPage() {
       method: "DELETE",
     });
     if (res.ok) {
-      toast("Device removed", "info");
+      toast("Device disconnected", "info");
       await loadSubs();
     }
   }
@@ -160,18 +174,18 @@ export default function SettingsPage() {
     if (next) {
       unlockAlarmAudio();
       playAlarmChimeOnce();
-      toast("Alarm sound ON", "success");
+      toast("In-app alarm sound ON", "success");
     } else {
-      toast("Alarm sound OFF", "info");
+      toast("In-app alarm sound OFF", "info");
     }
   }
 
   function handleTestAlarmSound() {
     unlockAlarmAudio();
     if (playAlarmChimeOnce()) {
-      toast("Playing alarm chime!", "info");
+      toast("Playing alarm sound!", "info");
     } else {
-      toast("Audio unavailable", "error");
+      toast("Audio unavailable in this browser", "error");
     }
   }
 
@@ -185,7 +199,6 @@ export default function SettingsPage() {
         body: JSON.stringify({
           name,
           timezone,
-          overdueFollowupHours: Number(followupHours),
           theme,
         }),
       });
@@ -223,82 +236,131 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
         <p className="text-xs text-[var(--text-muted)]">
-          Push alerts, alarm chime &amp; iPhone setup
+          Connect your phone for notifications &amp; alarm sounds
         </p>
       </div>
 
-      {/* Card 1: Notifications & Alarm Chime */}
+      {/* Card 1: Clear Step-by-Step Notification & Sound Controls */}
       <section className="surface-card rounded-3xl p-5 space-y-4">
-        <div className="flex items-center gap-3">
-          <span className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
-            <Bell className="w-5 h-5" />
-          </span>
-          <div>
-            <h2 className="text-base font-semibold">Notifications &amp; Sound</h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Status: <span className="font-mono">{permissionState}</span> ·{" "}
-              {subs.length} device{subs.length === 1 ? "" : "s"} connected
-            </p>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                isConnected
+                  ? "bg-emerald-600 text-white"
+                  : "bg-indigo-600 text-white"
+              }`}
+            >
+              <Bell className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold">Phone Notifications</h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                {loadingSubs
+                  ? "Checking connection..."
+                  : isConnected
+                  ? `Connected (${activeSubs.length} device)`
+                  : "Not connected on this device yet"}
+              </p>
+            </div>
           </div>
+
+          <span
+            className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${
+              isConnected
+                ? "bg-emerald-500/12 text-emerald-500 border-emerald-500/25"
+                : "bg-amber-500/12 text-amber-500 border-amber-500/25"
+            }`}
+          >
+            {isConnected ? "Active" : "Setup needed"}
+          </span>
         </div>
 
         {iosDevice && !standalone && (
           <div className="rounded-2xl p-3.5 bg-amber-500/10 border border-amber-500/25 text-xs text-amber-500 flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              In Safari, tap <strong>Share → Add to Home Screen</strong> first, then open ActionHub from your Home Screen icon to enable push.
+              In Safari, tap <strong>Share → Add to Home Screen</strong> first, then open ActionHub from your Home Screen icon to connect notifications.
             </span>
           </div>
         )}
 
         {!pushReady && !(iosDevice && !standalone) && (
           <p className="text-xs text-[var(--text-muted)]">
-            Push works on HTTPS (desktop browsers and installed iPhone Home Screen app).
+            Push notifications work on HTTPS (desktop browsers and installed iPhone Home Screen app).
           </p>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        {/* Step 1: Connect Device */}
+        <div className="space-y-1.5">
           <button
             type="button"
             onClick={handleEnablePush}
             disabled={subscribing}
-            className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition disabled:opacity-50"
+            className={`w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-2xl text-sm font-semibold transition disabled:opacity-50 ${
+              isConnected
+                ? "border border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+                : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm"
+            }`}
           >
             <Bell className="w-4 h-4" />
-            {subscribing ? "Enabling..." : "Enable Push on This Device"}
+            {subscribing
+              ? "Connecting..."
+              : isConnected
+              ? "Reconnect This Phone"
+              : "1. Connect This Phone for Notifications"}
           </button>
+          <p className="text-[11px] text-[var(--text-muted)] px-1">
+            {isConnected
+              ? "Your phone is linked. You will receive push alerts even when the app is closed."
+              : "Tap above so ActionHub can send reminders to your lock screen."}
+          </p>
+        </div>
 
+        {/* Step 2: Test Notification */}
+        <div className="space-y-1.5">
           <button
             type="button"
             onClick={handleTestPush}
-            disabled={testingPush}
-            className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-elevated)] transition disabled:opacity-50"
+            disabled={testingPush || !isConnected}
+            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-elevated)] transition disabled:opacity-45"
           >
-            <Send className="w-4 h-4" />
-            {testingPush ? "Sending..." : "Send Test Notification"}
+            <Send className="w-4 h-4 text-indigo-500" />
+            {testingPush ? "Sending..." : "2. Send Test Notification"}
           </button>
+          <p className="text-[11px] text-[var(--text-muted)] px-1">
+            Sends a real notification right now to verify your phone receives alerts.
+          </p>
+        </div>
 
-          <button
-            type="button"
-            onClick={handleToggleAlarmSound}
-            className={`flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-semibold border transition ${
-              alarmSoundOn
-                ? "bg-emerald-600/12 border-emerald-500/30 text-emerald-500"
-                : "border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)]"
-            }`}
-          >
-            <Volume2 className="w-4 h-4" />
-            In-App Alarm Chime: {alarmSoundOn ? "ON" : "OFF"}
-          </button>
+        {/* Step 3: Alarm Sound */}
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={handleToggleAlarmSound}
+              className={`flex items-center justify-center gap-1.5 py-3 px-3 rounded-2xl text-xs font-semibold border transition ${
+                alarmSoundOn
+                  ? "bg-emerald-600/12 border-emerald-500/30 text-emerald-500"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-app)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Volume2 className="w-4 h-4" />
+              Alarm Sound: {alarmSoundOn ? "ON" : "OFF"}
+            </button>
 
-          <button
-            type="button"
-            onClick={handleTestAlarmSound}
-            className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-elevated)] transition"
-          >
-            <AlarmClock className="w-4 h-4 text-amber-500" />
-            Test Alarm Sound
-          </button>
+            <button
+              type="button"
+              onClick={handleTestAlarmSound}
+              className="flex items-center justify-center gap-1.5 py-3 px-3 rounded-2xl text-xs font-semibold border border-[var(--border-subtle)] bg-[var(--bg-app)] hover:bg-[var(--bg-elevated)] transition"
+            >
+              <AlarmClock className="w-4 h-4 text-amber-500" />
+              Test Sound
+            </button>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)] px-1">
+            Plays a repeating chime while ActionHub is open. When your iPhone is locked, each repeat notification plays your iPhone alert tone.
+          </p>
         </div>
 
         {subs.length > 0 && (
@@ -330,9 +392,8 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* Card 2: Collapsible iPhone Setup Guides (Clean by default!) */}
+      {/* Card 2: Optional iPhone Tips & Shortcuts */}
       <section className="surface-card rounded-3xl divide-y divide-[var(--border-subtle)] overflow-hidden">
-        {/* Guide 1: iPhone Install */}
         <div>
           <button
             type="button"
@@ -340,40 +401,36 @@ export default function SettingsPage() {
             className="w-full p-4 flex items-center justify-between text-left hover:bg-[var(--bg-elevated)]/40 transition"
           >
             <span className="flex items-center gap-3">
-              <Smartphone className="w-5 h-5 text-indigo-500" />
+              <Smartphone className="w-5 h-5 text-indigo-500 shrink-0" />
               <span>
                 <span className="block text-sm font-semibold">
-                  iPhone 15 Home Screen Setup
+                  Make Banners Stay on Screen (iPhone)
                 </span>
                 <span className="block text-xs text-[var(--text-muted)]">
-                  Install as an app &amp; turn on Persistent banners
+                  So you never miss an alert
                 </span>
               </span>
             </span>
             <ChevronDown
-              className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${
                 openGuide === "ios" ? "rotate-180" : ""
               }`}
             />
           </button>
           {openGuide === "ios" && (
-            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-2">
-              <ol className="list-decimal list-inside space-y-1.5">
-                <li>
-                  Open this link in <strong>Safari</strong> → tap <strong>Share → Add to Home Screen</strong>.
-                </li>
-                <li>
-                  Open ActionHub from your Home Screen icon and tap <strong>Enable Push on This Device</strong>.
-                </li>
-                <li>
-                  For louder, sticky alerts: iPhone <strong>Settings → Notifications → ActionHub</strong> → Banner Style: <strong>Persistent</strong>, Sounds: <strong>ON</strong>.
-                </li>
-              </ol>
+            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-1.5">
+              <p>
+                Open iPhone <strong>Settings → Notifications → ActionHub</strong>:
+              </p>
+              <ul className="list-disc list-inside space-y-1 text-[var(--text-muted)]">
+                <li>Set Banner Style to <strong>Persistent</strong></li>
+                <li>Turn <strong>Sounds</strong> ON</li>
+                <li>Turn <strong>Lock Screen</strong> &amp; <strong>Notification Center</strong> ON</li>
+              </ul>
             </div>
           )}
         </div>
 
-        {/* Guide 2: Real iPhone Clock Alarms */}
         <div>
           <button
             type="button"
@@ -381,26 +438,26 @@ export default function SettingsPage() {
             className="w-full p-4 flex items-center justify-between text-left hover:bg-[var(--bg-elevated)]/40 transition"
           >
             <span className="flex items-center gap-3">
-              <AlarmClock className="w-5 h-5 text-amber-500" />
+              <AlarmClock className="w-5 h-5 text-amber-500 shrink-0" />
               <span>
                 <span className="block text-sm font-semibold">
-                  Ring Real iPhone Clock Alarms
+                  Sync with Real iPhone Clock Alarms
                 </span>
                 <span className="block text-xs text-[var(--text-muted)]">
-                  Sync deadlines to Apple Clock so it rings even when locked
+                  Optional Apple Shortcut for loud Clock ringtones
                 </span>
               </span>
             </span>
             <ChevronDown
-              className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${
                 openGuide === "clock" ? "rotate-180" : ""
               }`}
             />
           </button>
           {openGuide === "clock" && (
-            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-3">
+            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-2.5">
               <p className="text-[var(--text-muted)]">
-                Apple only lets the built-in Clock app ring continuously on a locked iPhone. Use a 3-step Apple Shortcut (Get Contents of URL → Repeat with Each `alarms` → Create Alarm at `time24` with `label`):
+                In Apple Shortcuts: <strong>Get Contents of URL</strong> → <strong>Repeat with Each</strong> <code className="font-mono">alarms</code> → <strong>Create Alarm</strong> at <code className="font-mono">time24</code>:
               </p>
               <div className="rounded-xl p-3 bg-[var(--bg-elevated)]/70 flex items-center justify-between gap-2">
                 <code className="font-mono text-[11px] break-all">
@@ -408,7 +465,7 @@ export default function SettingsPage() {
                 </code>
                 <button
                   type="button"
-                  onClick={() => copyText(alarmsEndpoint, "Alarms Endpoint")}
+                  onClick={() => copyText(alarmsEndpoint, "Alarms URL")}
                   className="text-indigo-500 shrink-0 inline-flex items-center gap-1"
                 >
                   <Copy className="w-3.5 h-3.5" /> Copy
@@ -430,7 +487,6 @@ export default function SettingsPage() {
           )}
         </div>
 
-        {/* Guide 3: Share Sheet Shortcut */}
         <div>
           <button
             type="button"
@@ -440,24 +496,24 @@ export default function SettingsPage() {
             className="w-full p-4 flex items-center justify-between text-left hover:bg-[var(--bg-elevated)]/40 transition"
           >
             <span className="flex items-center gap-3">
-              <Share2 className="w-5 h-5 text-emerald-500" />
+              <Share2 className="w-5 h-5 text-emerald-500 shrink-0" />
               <span>
                 <span className="block text-sm font-semibold">
                   Save Links from Instagram / WhatsApp Share
                 </span>
                 <span className="block text-xs text-[var(--text-muted)]">
-                  One-tap iOS Share Sheet Shortcut setup
+                  One-tap iPhone Share Sheet Shortcut
                 </span>
               </span>
             </span>
             <ChevronDown
-              className={`w-4 h-4 text-[var(--text-muted)] transition-transform ${
+              className={`w-4 h-4 text-[var(--text-muted)] shrink-0 transition-transform ${
                 openGuide === "shortcut" ? "rotate-180" : ""
               }`}
             />
           </button>
           {openGuide === "shortcut" && (
-            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-3">
+            <div className="px-4 pb-4 text-xs text-[var(--text-secondary)] space-y-2.5">
               <p className="text-[var(--text-muted)]">
                 Create a Shortcut with &ldquo;Show in Share Sheet&rdquo; → <strong>Get Contents of URL</strong> (POST JSON <code className="font-mono">{`{"text":"[Shortcut Input]"}`}</code>):
               </p>
@@ -473,24 +529,19 @@ export default function SettingsPage() {
                   <Copy className="w-3.5 h-3.5" /> Copy
                 </button>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  Need a fresh token?
-                </span>
-                <button
-                  type="button"
-                  onClick={handleRegenerateToken}
-                  className="inline-flex items-center gap-1 text-[11px] text-indigo-500"
-                >
-                  <RefreshCw className="w-3 h-3" /> Regenerate Token
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleRegenerateToken}
+                className="inline-flex items-center gap-1 text-[11px] text-indigo-500"
+              >
+                <RefreshCw className="w-3 h-3" /> Regenerate Token
+              </button>
             </div>
           )}
         </div>
       </section>
 
-      {/* Card 3: Simple Profile & Theme */}
+      {/* Card 3: Profile & Theme */}
       <form
         onSubmit={handleSavePreferences}
         className="surface-card rounded-3xl p-5 space-y-4"
@@ -515,6 +566,7 @@ export default function SettingsPage() {
               Timezone
             </label>
             <select
+              aria-label="Timezone"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               className="w-full rounded-2xl px-3.5 py-2.5 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
@@ -526,20 +578,6 @@ export default function SettingsPage() {
               <option value="Asia/Singapore">Asia/Singapore</option>
             </select>
           </div>
-        </div>
-
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-[var(--text-secondary)]">
-            Repeat overdue reminder every (hours)
-          </label>
-          <input
-            type="number"
-            min={1}
-            max={72}
-            value={followupHours}
-            onChange={(e) => setFollowupHours(Number(e.target.value))}
-            className="w-32 rounded-2xl px-3.5 py-2.5 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
-          />
         </div>
 
         <div className="space-y-1.5">

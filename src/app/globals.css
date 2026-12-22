@@ -40,7 +40,7 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .surface-card {
@@ -59,6 +59,10 @@ body {
 
 .pt-safe {
   padding-top: env(safe-area-inset-top);
+}
+
+.pt-header-offset {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 3.5rem);
 }
 
 /* Subtle custom scrollbar */

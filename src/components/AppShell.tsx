@@ -192,9 +192,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-64 flex flex-col min-w-0">
-        {/* Minimal Sticky Top Header */}
-        <header className="sticky top-0 z-20 border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/90 backdrop-blur-md pt-safe">
+      <div className="flex-1 md:pl-64 flex flex-col min-w-0 pt-header-offset">
+        {/* Fixed Solid Top Header (never scrolls under iPhone Dynamic Island) */}
+        <header className="fixed top-0 inset-x-0 md:left-64 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-app)] pt-safe">
           <div className="h-14 px-4 md:px-8 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Link

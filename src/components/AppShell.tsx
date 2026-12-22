@@ -20,11 +20,13 @@ import {
 } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import { AuthScreen } from "./AuthScreen";
+import { AlarmMonitor } from "./AlarmMonitor";
 import { NotificationCenter } from "./NotificationCenter";
 import { QuickCaptureModal } from "./QuickCaptureModal";
 import { useTheme } from "./ThemeProvider";
 import { useToast } from "./ToastProvider";
 import { registerActionHubSW } from "@/lib/push-client";
+import { unlockAlarmAudio } from "@/lib/alarm-sound";
 
 const NAV_ITEMS = [
   { href: "/", label: "Today", icon: LayoutDashboard },
@@ -43,9 +45,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [resettingDemo, setResettingDemo] = useState(false);
 
-  // Register Service Worker for PWA & Web Push
+  // Register Service Worker for PWA & Web Push, and unlock Web Audio on first tap
   useEffect(() => {
     registerActionHubSW();
+    const unlockOnce = () => {
+      unlockAlarmAudio();
+      window.removeEventListener("pointerdown", unlockOnce);
+    };
+    window.addEventListener("pointerdown", unlockOnce, { passive: true });
+    return () => window.removeEventListener("pointerdown", unlockOnce);
   }, []);
 
   // Global keyboard shortcut: Cmd/Ctrl + K opens Quick Capture
@@ -332,6 +340,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         open={captureOpen}
         onClose={() => setCaptureOpen(false)}
       />
+      <AlarmMonitor />
     </div>
   );
 }

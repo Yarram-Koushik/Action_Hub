@@ -1,4 +1,4 @@
-const CACHE_NAME = "actionhub-shell-v1";
+const CACHE_NAME = "actionhub-shell-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -26,6 +26,7 @@ self.addEventListener("push", (event) => {
     body: "You have an upcoming deadline or task.",
     url: "/",
     tag: "actionhub-reminder",
+    reminderId: null,
   };
 
   try {
@@ -41,13 +42,29 @@ self.addEventListener("push", (event) => {
     badge: "/icons/icon-192.png",
     tag: data.tag || "actionhub-reminder",
     renotify: true,
+    requireInteraction: true,
+    vibrate: [250, 120, 250, 120, 400],
     data: {
       url: data.url || "/",
       reminderId: data.reminderId || null,
     },
   };
 
-  event.waitUntil(self.registration.showNotification(data.title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(data.title, options),
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clientList) => {
+          for (const client of clientList) {
+            client.postMessage({
+              type: "ACTIONHUB_PUSH_RECEIVED",
+              payload: data,
+            });
+          }
+        }),
+    ])
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

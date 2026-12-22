@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AlarmClock,
   AlertTriangle,
   Bell,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Share2,
   Smartphone,
   Trash2,
+  Volume2,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthContext";
 import { useTheme, type ThemeMode } from "@/components/ThemeProvider";
@@ -21,6 +23,12 @@ import {
   isStandalonePwa,
   subscribeDeviceToPush,
 } from "@/lib/push-client";
+import {
+  isAlarmSoundEnabled,
+  playAlarmChimeOnce,
+  setAlarmSoundEnabled,
+  unlockAlarmAudio,
+} from "@/lib/alarm-sound";
 import { formatInTz } from "@/lib/timezone";
 
 interface PushSubRecord {
@@ -48,6 +56,7 @@ export default function SettingsPage() {
   });
   const [subscribing, setSubscribing] = useState(false);
   const [testingPush, setTestingPush] = useState(false);
+  const [alarmSoundOn, setAlarmSoundOn] = useState(true);
 
   // User settings form
   const [name, setName] = useState(user?.name || "");
@@ -80,6 +89,7 @@ export default function SettingsPage() {
         permissionState:
           typeof Notification !== "undefined" ? Notification.permission : "default",
       });
+      setAlarmSoundOn(isAlarmSoundEnabled());
     });
 
     fetch("/api/push/subscriptions", { cache: "no-store" })
@@ -191,6 +201,30 @@ export default function SettingsPage() {
   }
 
   const shortcutEndpoint = `${origin}/api/capture/shortcut`;
+  const alarmsEndpoint = `${origin}/api/alarms/upcoming`;
+
+  function handleToggleAlarmSound() {
+    const next = !alarmSoundOn;
+    setAlarmSoundOn(next);
+    setAlarmSoundEnabled(next);
+    if (next) {
+      unlockAlarmAudio();
+      playAlarmChimeOnce();
+      toast("In-app repeating alarm sound enabled", "success");
+    } else {
+      toast("In-app repeating alarm sound muted", "info");
+    }
+  }
+
+  function handleTestAlarmSound() {
+    unlockAlarmAudio();
+    const played = playAlarmChimeOnce();
+    if (played) {
+      toast("Playing alarm chime!", "info");
+    } else {
+      toast("Audio unavailable in this browser", "error");
+    }
+  }
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -298,6 +332,96 @@ export default function SettingsPage() {
             ))}
           </div>
         )}
+      </section>
+
+      {/* Alarm Sound & Real iPhone Ringing Alarms */}
+      <section className="surface-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-amber-500/12 text-amber-500">
+              <AlarmClock className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold">
+                Alarm Sound &amp; Unmissable iPhone Alerts
+              </h2>
+              <p className="text-xs text-[var(--text-muted)]">
+                Repeating in-app alarm chime + iPhone Clock alarm sync so deadlines aren&apos;t ignored.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleAlarmSound}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border transition ${
+                alarmSoundOn
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              }`}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              {alarmSoundOn ? "In-App Alarm: ON" : "In-App Alarm: OFF"}
+            </button>
+            <button
+              type="button"
+              onClick={handleTestAlarmSound}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium border border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)] transition"
+            >
+              Test Alarm Chime
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl p-3.5 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] space-y-2">
+          <p className="font-medium text-[var(--text-primary)]">
+            How Alarm Sounds Work on Laptop vs. iPhone 15
+          </p>
+          <ul className="list-disc list-inside space-y-1 text-[11px] text-[var(--text-muted)]">
+            <li>
+              <strong>While ActionHub is open</strong> (on laptop or iPhone), due reminders trigger an <strong>on-screen Alarm Popup + repeating chime</strong> every 3.5 seconds until you tap <strong>Stop Alarm</strong> or <strong>Snooze</strong>.
+            </li>
+            <li>
+              <strong>When iPhone is locked / closed</strong>, Apple restricts all web PWAs from playing custom or continuous alarm ringtones inside Web Push notifications (iOS always plays a single default notification chime).
+            </li>
+          </ul>
+        </div>
+
+        <div className="space-y-2 text-xs text-[var(--text-secondary)]">
+          <p className="font-medium text-[var(--text-primary)]">
+            Make iPhone 15 Actually Ring &amp; Stay Visible:
+          </p>
+          <ol className="list-decimal list-inside space-y-1.5 text-[11px] text-[var(--text-muted)]">
+            <li>
+              <strong>Make ActionHub Banners Persistent:</strong> iPhone <strong>Settings → Notifications → ActionHub</strong> → set Banner Style to <strong>Persistent</strong> (stays on screen until swiped) and ensure <strong>Sounds</strong> is ON.
+            </li>
+            <li>
+              <strong>Pick a Louder Default Alert Sound (iOS 17+):</strong> iPhone <strong>Settings → Sounds &amp; Haptics → Default Alerts</strong> → choose a louder, longer tone for PWA alerts.
+            </li>
+            <li>
+              <strong>Auto-Create Real iPhone Clock Alarms (Rings even on Lock Screen):</strong> Use Apple <strong>Shortcuts → Automation</strong> (e.g. every day at 8:00 AM) with <strong>Get Contents of URL</strong> on your endpoint below → <strong>Repeat with Each</strong> item in <code className="font-mono">alarms</code> → <strong>Create Alarm</strong> at <code className="font-mono">time24</code> with label <code className="font-mono">label</code>.
+            </li>
+          </ol>
+
+          <div className="rounded-xl p-3 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[10px] text-[var(--text-muted)] block">
+                Upcoming Alarms JSON Endpoint (Header: x-actionhub-token)
+              </span>
+              <code className="font-mono text-[11px] break-all text-[var(--text-primary)]">
+                {alarmsEndpoint}
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={() => copyText(alarmsEndpoint, "Alarms Endpoint")}
+              className="inline-flex items-center gap-1 text-[11px] text-indigo-500 shrink-0"
+            >
+              <Copy className="w-3 h-3" /> Copy
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* iPhone 15 Home Screen & Notification Guide */}

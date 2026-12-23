@@ -40,30 +40,42 @@ export function setAlarmSoundEnabled(enabled: boolean): void {
 }
 
 /**
- * Plays a crisp 3-tone rising alarm chime using Web Audio API.
+ * Plays a priority-aware alarm chime using Web Audio API.
+ * - High: Urgent rapid 4-tone high-pitched alert
+ * - Medium: Standard 3-tone rising chime
+ * - Low: Gentle 2-tone soft chime
  */
-export function playAlarmChimeOnce(): boolean {
+export function playAlarmChimeOnce(priority: "High" | "Medium" | "Low" = "Medium"): boolean {
   const ctx = getAudioContext();
   if (!ctx) return false;
 
   try {
     const now = ctx.currentTime;
-    const notes = [880, 1108.73, 1318.51]; // A5 -> C#6 -> E6 crisp alert triad
+    const notes =
+      priority === "High"
+        ? [1046.5, 1318.51, 1567.98, 1760]
+        : priority === "Low"
+        ? [659.25, 783.99]
+        : [880, 1108.73, 1318.51];
+
+    const step = priority === "High" ? 0.11 : 0.15;
+    const peakGain = priority === "High" ? 0.36 : priority === "Low" ? 0.2 : 0.28;
+
     notes.forEach((freq, idx) => {
-      const start = now + idx * 0.14;
+      const start = now + idx * step;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = "triangle";
+      osc.type = priority === "High" ? "sawtooth" : "triangle";
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.28, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      gain.gain.exponentialRampToValueAtTime(peakGain, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.36);
+      osc.stop(start + 0.34);
     });
     return true;
   } catch {
@@ -71,17 +83,20 @@ export function playAlarmChimeOnce(): boolean {
   }
 }
 
-export function startRepeatingAlarmChime(): void {
+export function startRepeatingAlarmChime(
+  priority: "High" | "Medium" | "Low" = "Medium"
+): void {
   stopRepeatingAlarmChime();
   if (!isAlarmSoundEnabled()) return;
-  playAlarmChimeOnce();
+  playAlarmChimeOnce(priority);
+  const intervalMs = priority === "High" ? 2400 : priority === "Low" ? 4500 : 3500;
   alarmIntervalId = window.setInterval(() => {
     if (!isAlarmSoundEnabled()) {
       stopRepeatingAlarmChime();
       return;
     }
-    playAlarmChimeOnce();
-  }, 3500);
+    playAlarmChimeOnce(priority);
+  }, intervalMs);
 }
 
 export function stopRepeatingAlarmChime(): void {

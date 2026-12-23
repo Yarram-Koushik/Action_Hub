@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { jobHistory, jobs, tasks } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
-import { JOB_SOURCES, JOB_STATUSES } from "@/lib/constants";
+import { JOB_SOURCES, JOB_STATUSES, TASK_PRIORITIES } from "@/lib/constants";
 import { syncJobReminders } from "@/lib/reminders-engine";
 import { zonedDateTimeToUtc } from "@/lib/timezone";
 import { normalizeJobUrl, sanitizeUrl } from "@/lib/url-utils";
@@ -38,6 +38,7 @@ const patchJobSchema = z.object({
   experienceRequirement: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
   status: z.enum(JOB_STATUSES).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
   manualExpirationOverride: z.boolean().optional(),
   reminderOffsets: z.array(reminderConfigSchema).optional(),
   historyNote: z.string().trim().max(400).optional(),
@@ -127,6 +128,7 @@ export async function PATCH(
       updates.experienceRequirement = parsed.data.experienceRequirement;
     }
     if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
+    if (parsed.data.priority !== undefined) updates.priority = parsed.data.priority;
     if (parsed.data.manualExpirationOverride !== undefined) {
       updates.manualExpirationOverride = parsed.data.manualExpirationOverride;
     }

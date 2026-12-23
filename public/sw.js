@@ -27,6 +27,7 @@ self.addEventListener("push", (event) => {
     url: "/",
     tag: "actionhub-reminder",
     reminderId: null,
+    priority: "Medium",
   };
 
   try {
@@ -36,6 +37,13 @@ self.addEventListener("push", (event) => {
     data.body = event.data.text();
   }
 
+  const vibrate =
+    data.priority === "High"
+      ? [400, 120, 400, 120, 500, 120, 500]
+      : data.priority === "Low"
+      ? [150]
+      : [250, 120, 250];
+
   const options = {
     body: data.body,
     icon: "/icons/icon-192.png",
@@ -43,10 +51,11 @@ self.addEventListener("push", (event) => {
     tag: data.tag || "actionhub-reminder",
     renotify: true,
     requireInteraction: true,
-    vibrate: [250, 120, 250, 120, 400],
+    vibrate,
     data: {
       url: data.url || "/",
       reminderId: data.reminderId || null,
+      priority: data.priority || "Medium",
     },
   };
 

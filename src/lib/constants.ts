@@ -62,6 +62,15 @@ export type TaskCategory = (typeof TASK_CATEGORIES)[number];
 export const TASK_PRIORITIES = ["Critical", "High", "Medium", "Low"] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
+export const SIMPLE_PRIORITIES = ["High", "Medium", "Low"] as const;
+export type SimplePriority = (typeof SIMPLE_PRIORITIES)[number];
+
+export function normalizePriority(p?: string | null): SimplePriority {
+  if (p === "High" || p === "Critical") return "High";
+  if (p === "Low") return "Low";
+  return "Medium";
+}
+
 export const RECURRENCE_OPTIONS = ["none", "daily", "weekly", "monthly"] as const;
 export type RecurrenceOption = (typeof RECURRENCE_OPTIONS)[number];
 
@@ -146,10 +155,59 @@ export const CATEGORY_COLORS: Record<TaskCategory, { dot: string; badge: string 
 };
 
 export const PRIORITY_COLORS: Record<TaskPriority, string> = {
-  Critical: "bg-rose-500/12 text-rose-600 dark:text-rose-400 border-rose-500/25",
-  High: "bg-amber-500/12 text-amber-600 dark:text-amber-400 border-amber-500/25",
-  Medium: "bg-blue-500/12 text-blue-600 dark:text-blue-400 border-blue-500/25",
-  Low: "bg-zinc-500/12 text-zinc-600 dark:text-zinc-400 border-zinc-500/25",
+  Critical: "bg-rose-500/15 text-rose-500 border-rose-500/30",
+  High: "bg-rose-500/15 text-rose-500 border-rose-500/30",
+  Medium: "bg-indigo-500/15 text-indigo-500 border-indigo-500/30",
+  Low: "bg-teal-500/15 text-teal-500 border-teal-500/30",
+};
+
+export const PRIORITY_STYLES: Record<
+  SimplePriority,
+  {
+    label: string;
+    sign: string;
+    badge: string;
+    cardBorder: string;
+    dot: string;
+    alarmBg: string;
+    alarmBorder: string;
+    alarmText: string;
+    pushPrefix: string;
+  }
+> = {
+  High: {
+    label: "High",
+    sign: "🔴",
+    badge: "bg-rose-500/15 text-rose-500 border-rose-500/35",
+    cardBorder: "border-l-4 border-l-rose-500 border-rose-500/25",
+    dot: "bg-rose-500",
+    alarmBg: "bg-rose-600 hover:bg-rose-500",
+    alarmBorder: "border-rose-500/60",
+    alarmText: "text-rose-500",
+    pushPrefix: "🔴 HIGH PRIORITY",
+  },
+  Medium: {
+    label: "Medium",
+    sign: "🟣",
+    badge: "bg-indigo-500/15 text-indigo-500 border-indigo-500/30",
+    cardBorder: "border-l-4 border-l-indigo-500",
+    dot: "bg-indigo-500",
+    alarmBg: "bg-indigo-600 hover:bg-indigo-500",
+    alarmBorder: "border-indigo-500/50",
+    alarmText: "text-indigo-500",
+    pushPrefix: "",
+  },
+  Low: {
+    label: "Low",
+    sign: "🟢",
+    badge: "bg-teal-500/15 text-teal-500 border-teal-500/30",
+    cardBorder: "border-l-4 border-l-teal-500",
+    dot: "bg-teal-500",
+    alarmBg: "bg-teal-600 hover:bg-teal-500",
+    alarmBorder: "border-teal-500/50",
+    alarmText: "text-teal-500",
+    pushPrefix: "🟢 LOW PRIORITY",
+  },
 };
 
 export const JOB_STATUS_COLORS: Record<JobStatus, string> = {

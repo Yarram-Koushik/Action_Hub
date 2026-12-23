@@ -2,12 +2,15 @@
 
 import React, { useEffect, useState } from "react";
 import {
+  ArrowDown,
   Briefcase,
   ChevronDown,
   Clock,
   ExternalLink,
+  Flame,
   History,
   Link as LinkIcon,
+  Minus,
   Plus,
   Repeat,
   Search,
@@ -22,9 +25,13 @@ import {
   JOB_STATUSES,
   JOB_STATUS_COLORS,
   JOB_WAITING_STATUSES,
+  PRIORITY_STYLES,
+  SIMPLE_PRIORITIES,
   formatFrequencyLabel,
+  normalizePriority,
   type JobSource,
   type JobStatus,
+  type SimplePriority,
 } from "@/lib/constants";
 import {
   formatDeadlineLabel,
@@ -46,6 +53,7 @@ interface JobItem {
   reminderFrequencyMinutes: number;
   notes: string | null;
   status: JobStatus;
+  priority: string;
 }
 
 interface JobHistoryEntry {
@@ -55,6 +63,20 @@ interface JobHistoryEntry {
   toStatus: string | null;
   note: string | null;
   createdAt: string;
+}
+
+function PriorityBadge({ priority }: { priority: SimplePriority }) {
+  const s = PRIORITY_STYLES[priority];
+  return (
+    <span
+      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 shrink-0 ${s.badge}`}
+    >
+      {priority === "High" && <Flame className="w-3 h-3" />}
+      {priority === "Medium" && <Minus className="w-3 h-3" />}
+      {priority === "Low" && <ArrowDown className="w-3 h-3" />}
+      {priority}
+    </span>
+  );
 }
 
 export default function JobsPage() {
@@ -77,6 +99,7 @@ export default function JobsPage() {
   const [jobRole, setJobRole] = useState("");
   const [sourcePlatform, setSourcePlatform] = useState<JobSource>("Other");
   const [status, setStatus] = useState<JobStatus>("Saved");
+  const [priority, setPriority] = useState<SimplePriority>("Medium");
   const [remindDate, setRemindDate] = useState("");
   const [remindTime, setRemindTime] = useState("18:00");
   const [frequencyPreset, setFrequencyPreset] = useState<number | "custom">(0);
@@ -128,6 +151,7 @@ export default function JobsPage() {
     setJobRole(job.jobRole);
     setSourcePlatform(job.sourcePlatform);
     setStatus(job.status);
+    setPriority(normalizePriority(job.priority));
 
     const anchor = job.remindAt || job.applicationDeadline;
     setRemindDate(anchor ? utcToZonedDateStr(anchor, tz) : "");
@@ -170,6 +194,7 @@ export default function JobsPage() {
           jobRole: jobRole.trim() || "Saved Link",
           sourcePlatform,
           status,
+          priority,
           remindDate: remindDate || null,
           remindTime: remindDate ? remindTime || "18:00" : null,
           reminderFrequencyMinutes: freqMinutes,
@@ -270,7 +295,7 @@ export default function JobsPage() {
         </div>
       </div>
 
-      {/* Clean Card List */}
+      {/* Priority-Highlighted Card List */}
       {loading ? (
         <div className="h-44 rounded-3xl surface-card animate-pulse" />
       ) : jobsList.length === 0 ? (
@@ -286,26 +311,44 @@ export default function JobsPage() {
           {jobsList.map((job) => {
             const anchor = job.remindAt || job.applicationDeadline;
             const freqLabel = formatFrequencyLabel(job.reminderFrequencyMinutes);
+            const prio = normalizePriority(job.priority);
+            const pStyle = PRIORITY_STYLES[prio];
+
             return (
               <div
                 key={job.id}
                 onClick={() => openJobDrawer(job)}
-                className="surface-card rounded-3xl p-4 hover:border-[var(--border-strong)] cursor-pointer transition space-y-3"
+                className={`surface-card rounded-3xl p-4 hover:border-[var(--border-strong)] cursor-pointer transition space-y-3 ${pStyle.cardBorder}`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
-                    <span className="w-11 h-11 rounded-2xl bg-indigo-500/12 text-indigo-500 flex items-center justify-center shrink-0">
-                      <LinkIcon className="w-5 h-5" />
+                    <span
+                      className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                        prio === "High"
+                          ? "bg-rose-500/15 text-rose-500"
+                          : prio === "Low"
+                          ? "bg-teal-500/15 text-teal-500"
+                          : "bg-indigo-500/15 text-indigo-500"
+                      }`}
+                    >
+                      {prio === "High" ? (
+                        <Flame className="w-5 h-5" />
+                      ) : (
+                        <LinkIcon className="w-5 h-5" />
+                      )}
                     </span>
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-semibold truncate">
-                        {job.companyName}
-                        {job.jobRole &&
-                        job.jobRole !== "Saved Link" &&
-                        job.jobRole !== "Open Position"
-                          ? ` — ${job.jobRole}`
-                          : ""}
-                      </p>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-semibold truncate">
+                          {job.companyName}
+                          {job.jobRole &&
+                          job.jobRole !== "Saved Link" &&
+                          job.jobRole !== "Open Position"
+                            ? ` — ${job.jobRole}`
+                            : ""}
+                        </p>
+                        <PriorityBadge priority={prio} />
+                      </div>
                       <p className="text-xs text-[var(--text-muted)] truncate">
                         {job.sourcePlatform} · {job.jobUrl}
                       </p>
@@ -413,7 +456,7 @@ export default function JobsPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
                     Remind Date
                   </label>
@@ -421,10 +464,10 @@ export default function JobsPage() {
                     type="date"
                     value={remindDate}
                     onChange={(e) => setRemindDate(e.target.value)}
-                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
                     Remind Time
                   </label>
@@ -432,8 +475,43 @@ export default function JobsPage() {
                     type="time"
                     value={remindTime}
                     onChange={(e) => setRemindTime(e.target.value)}
-                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
+                </div>
+              </div>
+
+              {/* Priority Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Priority
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SIMPLE_PRIORITIES.map((p) => {
+                    const selected = priority === p;
+                    const activeStyle =
+                      p === "High"
+                        ? "bg-rose-600 text-white border-rose-600"
+                        : p === "Medium"
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-teal-600 text-white border-teal-600";
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPriority(p)}
+                        className={`py-2.5 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                          selected
+                            ? activeStyle
+                            : "bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {p === "High" && <Flame className="w-3.5 h-3.5" />}
+                        {p === "Medium" && <Minus className="w-3.5 h-3.5" />}
+                        {p === "Low" && <ArrowDown className="w-3.5 h-3.5" />}
+                        {p}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

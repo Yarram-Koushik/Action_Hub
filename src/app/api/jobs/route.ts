@@ -4,7 +4,12 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { jobHistory, jobs, tasks } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
-import { JOB_SOURCES, JOB_STATUSES, JOB_WAITING_STATUSES } from "@/lib/constants";
+import {
+  JOB_SOURCES,
+  JOB_STATUSES,
+  JOB_WAITING_STATUSES,
+  TASK_PRIORITIES,
+} from "@/lib/constants";
 import { autoExpireUserJobs } from "@/lib/job-maintenance";
 import { syncJobReminders } from "@/lib/reminders-engine";
 import { zonedDateTimeToUtc } from "@/lib/timezone";
@@ -44,6 +49,7 @@ const createJobSchema = z.object({
   experienceRequirement: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
   status: z.enum(JOB_STATUSES).optional(),
+  priority: z.enum(TASK_PRIORITIES).optional(),
   manualExpirationOverride: z.boolean().optional(),
   reminderOffsets: z.array(reminderConfigSchema).optional(),
 });
@@ -221,6 +227,7 @@ export async function POST(req: Request) {
         experienceRequirement: parsed.data.experienceRequirement || null,
         notes: parsed.data.notes || null,
         status,
+        priority: parsed.data.priority || "Medium",
         manualExpirationOverride: parsed.data.manualExpirationOverride ?? false,
         appliedAt: isApplied ? new Date() : null,
         reminderOffsets:

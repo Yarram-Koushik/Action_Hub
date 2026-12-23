@@ -3,11 +3,14 @@
 import React, { useEffect, useState } from "react";
 import {
   AlarmClock,
+  ArrowDown,
   Briefcase,
   Calendar,
   CheckSquare,
   ClipboardPaste,
   Clock,
+  Flame,
+  Minus,
   Repeat,
   X,
 } from "lucide-react";
@@ -15,7 +18,11 @@ import { addMinutes } from "date-fns";
 import { formatInTimeZone } from "date-fns-tz";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastProvider";
-import { FREQUENCY_OPTIONS } from "@/lib/constants";
+import {
+  FREQUENCY_OPTIONS,
+  SIMPLE_PRIORITIES,
+  type SimplePriority,
+} from "@/lib/constants";
 import type { ParsedQuickCapture } from "@/lib/quick-capture-parser";
 import { unlockAlarmAudio } from "@/lib/alarm-sound";
 
@@ -30,7 +37,6 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
 
   const tz = user?.timezone || "Asia/Kolkata";
 
-  // Default to today + 30 minutes in user's timezone
   const [defaultInit] = useState(() => {
     const target = addMinutes(new Date(), 30);
     return {
@@ -44,11 +50,11 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
   const [overrideKind, setOverrideKind] = useState<"auto" | "job" | "task">("auto");
   const [dateStr, setDateStr] = useState(defaultInit.date);
   const [timeStr, setTimeStr] = useState(defaultInit.time);
+  const [priority, setPriority] = useState<SimplePriority>("Medium");
   const [frequencyPreset, setFrequencyPreset] = useState<number | "custom">(30);
   const [customMinutes, setCustomMinutes] = useState("20");
   const [saving, setSaving] = useState(false);
 
-  // Intelligent detection as user types or pastes
   useEffect(() => {
     if (!open || !inputText.trim()) return;
     const timer = setTimeout(async () => {
@@ -126,6 +132,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
                 : undefined,
             jobRole: extraNote || parsed?.jobRole || "Saved Link",
             notes: extraNote || null,
+            priority,
             remindDate: dateStr || null,
             remindTime: timeStr || "18:00",
             reminderFrequencyMinutes: effectiveFrequencyMinutes,
@@ -143,7 +150,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
           setSaving(false);
           return;
         }
-        toast("Saved to Jobs with alarm!", "success");
+        toast(`Saved ${priority} priority Job!`, "success");
       } else {
         const res = await fetch("/api/tasks", {
           method: "POST",
@@ -151,7 +158,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
           body: JSON.stringify({
             title: parsed?.title || raw,
             category: parsed?.category || "Personal",
-            priority: parsed?.priority || "Medium",
+            priority,
             dueDate: dateStr || null,
             dueTime: dateStr ? timeStr || "18:00" : null,
             url: parsed?.url || null,
@@ -165,7 +172,7 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
           setSaving(false);
           return;
         }
-        toast("Saved to Tasks with alarm!", "success");
+        toast(`Saved ${priority} priority Task!`, "success");
       }
 
       triggerRefresh();
@@ -224,7 +231,6 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
               className="w-full rounded-2xl px-4 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-strong)] focus:outline-none focus:border-indigo-500 resize-none"
             />
 
-            {/* Subtle Intelligent Detection Pill (clickable to override if ever needed) */}
             {inputText.trim() && (
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/12 text-indigo-500 font-medium">
@@ -287,7 +293,55 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
             </div>
           </div>
 
-          {/* 3. Repeat Frequency */}
+          {/* 3. Priority Selector (High, Medium [default], Low) */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-[var(--text-secondary)]">
+              Priority (Notification Color &amp; Urgency)
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {SIMPLE_PRIORITIES.map((p) => {
+                const selected = priority === p;
+                const activeStyle =
+                  p === "High"
+                    ? "bg-rose-600 text-white border-rose-600 shadow-xs"
+                    : p === "Medium"
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                    : "bg-teal-600 text-white border-teal-600 shadow-xs";
+                const inactiveDot =
+                  p === "High"
+                    ? "text-rose-500"
+                    : p === "Medium"
+                    ? "text-indigo-500"
+                    : "text-teal-500";
+
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPriority(p)}
+                    className={`py-2.5 px-2 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                      selected
+                        ? activeStyle
+                        : "bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+                    }`}
+                  >
+                    {p === "High" && (
+                      <Flame className={`w-3.5 h-3.5 ${selected ? "text-white" : inactiveDot}`} />
+                    )}
+                    {p === "Medium" && (
+                      <Minus className={`w-3.5 h-3.5 ${selected ? "text-white" : inactiveDot}`} />
+                    )}
+                    {p === "Low" && (
+                      <ArrowDown className={`w-3.5 h-3.5 ${selected ? "text-white" : inactiveDot}`} />
+                    )}
+                    {p}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Repeat Frequency */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
               <Repeat className="w-3.5 h-3.5 text-[var(--text-muted)]" />

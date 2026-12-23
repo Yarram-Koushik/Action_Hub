@@ -19,7 +19,9 @@ import {
   JOB_WAITING_STATUSES,
   REMINDER_PRESETS,
   formatFrequencyLabel,
+  normalizePriority,
   type ReminderConfig,
+  type SimplePriority,
 } from "./constants";
 import { formatDeadlineLabel } from "./timezone";
 
@@ -51,6 +53,12 @@ function getOffsetMinutes(kind: ReminderConfig["kind"]): number {
   return found ? found.offsetMinutes : 0;
 }
 
+function formatPriorityTitle(baseTitle: string, priority: SimplePriority): string {
+  if (priority === "High") return `🔴 HIGH PRIORITY · ${baseTitle}`;
+  if (priority === "Low") return `🟢 LOW PRIORITY · ${baseTitle}`;
+  return baseTitle;
+}
+
 export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Promise<void> {
   const db = await getDb();
   const tz = user.timezone || DEFAULT_TIMEZONE;
@@ -71,6 +79,7 @@ export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Pro
   }
 
   const now = new Date();
+  const priority = normalizePriority(task.priority);
   const offsets: ReminderConfig[] =
     Array.isArray(task.reminderOffsets) && task.reminderOffsets.length > 0
       ? task.reminderOffsets
@@ -78,10 +87,12 @@ export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Pro
       ? [{ kind: "at_time" }]
       : [];
 
-  const title =
-    task.priority === "Critical" || task.category === "Assignments"
+  const title = formatPriorityTitle(
+    priority === "High" || task.category === "Assignments"
       ? "IMPORTANT TASK"
-      : "TASK REMINDER";
+      : "TASK REMINDER",
+    priority
+  );
 
   const whenLabel = task.dueAt ? formatDeadlineLabel(task.dueAt, tz) : "soon";
   const body = `${task.title} — scheduled for ${whenLabel}.`;
@@ -113,6 +124,7 @@ export async function syncTaskReminders(task: TaskRecord, user: UserRecord): Pro
         targetType: "task",
         taskId: task.id,
         kind: config.kind,
+        priority,
         scheduledAt,
         status: "pending",
         title,
@@ -145,13 +157,14 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
   }
 
   const now = new Date();
+  const priority = normalizePriority(job.priority);
   const offsets: ReminderConfig[] =
     Array.isArray(job.reminderOffsets) && job.reminderOffsets.length > 0
       ? job.reminderOffsets
       : [{ kind: "at_time" }];
 
   const whenLabel = formatDeadlineLabel(anchorAt, tz);
-  const title = "JOB APPLICATION REMINDER";
+  const title = formatPriorityTitle("JOB APPLICATION REMINDER", priority);
   const body =
     job.jobRole && job.jobRole !== "Open Position" && job.jobRole !== "Saved Link"
       ? `Apply: ${job.jobRole} at ${job.companyName} (${job.sourcePlatform}). Scheduled: ${whenLabel}.`
@@ -182,6 +195,7 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
         targetType: "job",
         jobId: job.id,
         kind: config.kind,
+        priority,
         scheduledAt,
         status: "pending",
         title,
@@ -196,12 +210,14 @@ export async function syncJobReminders(job: JobRecord, user: UserRecord): Promis
 export async function deliverPushPayloadToUser(params: {
   userId: string;
   reminderId?: string;
+  priority?: SimplePriority;
   title: string;
   body: string;
   actionUrl: string;
   tag: string;
 }): Promise<{ delivered: number; failed: number; noSubscription: boolean }> {
   const db = await getDb();
+  const priority = normalizePriority(params.priority);
   const subs = await db
     .select()
     .from(pushSubscriptions)
@@ -219,6 +235,7 @@ export async function deliverPushPayloadToUser(params: {
       title: params.title,
       body: params.body,
       actionUrl: params.actionUrl,
+      priority,
       deliveryChannel: "in_app",
       deliveryStatus: "no_subscription",
       isRead: false,
@@ -234,6 +251,7 @@ export async function deliverPushPayloadToUser(params: {
       title: params.title,
       body: params.body,
       actionUrl: params.actionUrl,
+      priority,
       deliveryChannel: "in_app",
       deliveryStatus: "failed",
       errorMessage: "VAPID keys are not configured on server",
@@ -248,8 +266,12 @@ export async function deliverPushPayloadToUser(params: {
     url: params.actionUrl,
     tag: params.tag,
     reminderId: params.reminderId,
+    priority,
     timestamp: Date.now(),
   });
+
+  const pushUrgency =
+    priority === "High" ? "high" : priority === "Low" ? "low" : "normal";
 
   let delivered = 0;
   let failed = 0;
@@ -265,7 +287,7 @@ export async function deliverPushPayloadToUser(params: {
           },
         },
         payload,
-        { TTL: 60 * 60 * 12 }
+        { TTL: 60 * 60 * 12, urgency: pushUrgency }
       );
 
       delivered += 1;
@@ -281,6 +303,7 @@ export async function deliverPushPayloadToUser(params: {
         title: params.title,
         body: params.body,
         actionUrl: params.actionUrl,
+        priority,
         deliveryChannel: "web_push",
         deliveryStatus: "delivered",
         isRead: false,
@@ -312,6 +335,7 @@ export async function deliverPushPayloadToUser(params: {
         title: params.title,
         body: params.body,
         actionUrl: params.actionUrl,
+        priority,
         deliveryChannel: "web_push",
         deliveryStatus: "failed",
         errorMessage: message,
@@ -403,6 +427,7 @@ export async function processDueReminders(): Promise<{
 
     if (existingForTask[0]) continue;
 
+    const priority = normalizePriority(task.priority);
     const dedupeKey = `task:${task.id}:overdue_initial:${task.updatedAt.toISOString()}`;
     const inserted = await db
       .insert(reminders)
@@ -411,9 +436,10 @@ export async function processDueReminders(): Promise<{
         targetType: "task",
         taskId: task.id,
         kind: "overdue_initial",
+        priority,
         scheduledAt: task.dueAt,
         status: "pending",
-        title: "OVERDUE TASK",
+        title: formatPriorityTitle("OVERDUE TASK", priority),
         body: `"${task.title}" is now overdue. Open ActionHub to complete, snooze, or reschedule it.`,
         actionUrl: `/tasks?highlight=${task.id}`,
         dedupeKey,
@@ -478,9 +504,11 @@ export async function processDueReminders(): Promise<{
     }
 
     processedReminders += 1;
+    const remPriority = normalizePriority(rem.priority);
     const delivery = await deliverPushPayloadToUser({
       userId: rem.userId,
       reminderId: rem.id,
+      priority: remPriority,
       title: rem.title,
       body: rem.body,
       actionUrl: rem.actionUrl,
@@ -502,6 +530,7 @@ export async function processDueReminders(): Promise<{
         .limit(1);
 
       if (task && owner && task.status === "pending") {
+        const taskPriority = normalizePriority(task.priority);
         const freqMins = task.reminderFrequencyMinutes || 0;
         const atOrPastDue = !task.dueAt || task.dueAt.getTime() <= now.getTime() + 60_000;
 
@@ -518,9 +547,10 @@ export async function processDueReminders(): Promise<{
               targetType: "task",
               taskId: task.id,
               kind: "repeat_followup",
+              priority: taskPriority,
               scheduledAt: nextScheduled,
               status: "pending",
-              title: "TASK REMINDER",
+              title: formatPriorityTitle("TASK REMINDER", taskPriority),
               body: `${task.title} (${freqLabel}). Open ActionHub to mark Done.`,
               actionUrl: `/tasks?highlight=${task.id}`,
               dedupeKey: repeatDedupe,
@@ -544,9 +574,10 @@ export async function processDueReminders(): Promise<{
               targetType: "task",
               taskId: task.id,
               kind: "overdue_followup",
+              priority: taskPriority,
               scheduledAt: nextScheduled,
               status: "pending",
-              title: "FOLLOW-UP REMINDER",
+              title: formatPriorityTitle("FOLLOW-UP REMINDER", taskPriority),
               body: `Still pending: "${task.title}". Mark complete or reschedule in ActionHub.`,
               actionUrl: `/tasks?highlight=${task.id}`,
               dedupeKey: followupDedupe,
@@ -570,6 +601,7 @@ export async function processDueReminders(): Promise<{
         job.reminderFrequencyMinutes > 0 &&
         rem.followupIndex < 30
       ) {
+        const jobPriority = normalizePriority(job.priority);
         const anchorAt = job.remindAt || job.applicationDeadline;
         const atOrPastAnchor =
           !anchorAt || anchorAt.getTime() <= now.getTime() + 60_000;
@@ -587,9 +619,10 @@ export async function processDueReminders(): Promise<{
               targetType: "job",
               jobId: job.id,
               kind: "repeat_followup",
+              priority: jobPriority,
               scheduledAt: nextScheduled,
               status: "pending",
-              title: "JOB REMINDER",
+              title: formatPriorityTitle("JOB REMINDER", jobPriority),
               body: `Still waiting to apply: ${job.companyName} (${job.sourcePlatform}) · ${freqLabel}. Open ActionHub to apply!`,
               actionUrl: `/jobs?highlight=${job.id}`,
               dedupeKey: repeatDedupe,

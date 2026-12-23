@@ -63,7 +63,7 @@ export async function GET() {
               ? `${j.companyName} — ${j.jobRole}`
               : j.companyName,
           category: "Job Applications" as const,
-          priority: j.status === "Expired" ? "Low" : "High",
+          priority: j.priority || "Medium",
           status: j.status,
           dateStr: utcToZonedDateStr(targetAt, tz),
           timeStr: utcToZonedTimeStr(targetAt, tz),

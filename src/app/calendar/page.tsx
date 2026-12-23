@@ -15,6 +15,7 @@ import {
   subWeeks,
 } from "date-fns";
 import {
+  ArrowDown,
   Briefcase,
   CalendarDays,
   Check,
@@ -23,13 +24,19 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  Flame,
+  Minus,
   Plus,
   Repeat,
   X,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthContext";
 import { useToast } from "@/components/ToastProvider";
-import { formatFrequencyLabel } from "@/lib/constants";
+import {
+  PRIORITY_STYLES,
+  formatFrequencyLabel,
+  normalizePriority,
+} from "@/lib/constants";
 import { getTodayDateStr } from "@/lib/timezone";
 
 interface CalendarEvent {
@@ -411,12 +418,14 @@ export default function CalendarPage() {
               const isDone =
                 ev.status === "completed" || ev.status === "Applied";
               const freqLabel = formatFrequencyLabel(ev.reminderFrequencyMinutes);
+              const prio = normalizePriority(ev.priority);
+              const pStyle = PRIORITY_STYLES[prio];
 
               return (
                 <div
                   key={ev.id}
                   onClick={() => openEvent(ev)}
-                  className="rounded-2xl p-3.5 bg-[var(--bg-elevated)]/55 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] cursor-pointer flex items-center justify-between gap-3 transition"
+                  className={`rounded-2xl p-3.5 bg-[var(--bg-elevated)]/55 border border-[var(--border-subtle)] ${pStyle.cardBorder} hover:border-[var(--border-strong)] cursor-pointer flex items-center justify-between gap-3 transition`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span
@@ -434,13 +443,23 @@ export default function CalendarPage() {
                     </span>
 
                     <div className="min-w-0">
-                      <p
-                        className={`text-sm font-semibold truncate ${
-                          isDone ? "line-through text-[var(--text-muted)]" : ""
-                        }`}
-                      >
-                        {ev.title}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p
+                          className={`text-sm font-semibold truncate ${
+                            isDone ? "line-through text-[var(--text-muted)]" : ""
+                          }`}
+                        >
+                          {ev.title}
+                        </p>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border inline-flex items-center gap-0.5 shrink-0 ${pStyle.badge}`}
+                        >
+                          {prio === "High" && <Flame className="w-2.5 h-2.5" />}
+                          {prio === "Medium" && <Minus className="w-2.5 h-2.5" />}
+                          {prio === "Low" && <ArrowDown className="w-2.5 h-2.5" />}
+                          {prio}
+                        </span>
+                      </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)] mt-0.5">
                         <span className="inline-flex items-center gap-1 font-mono">
                           <Clock className="w-3 h-3" />

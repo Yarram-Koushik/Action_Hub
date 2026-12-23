@@ -2,9 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import {
+  ArrowDown,
   Check,
   Clock,
   ExternalLink,
+  Flame,
+  Minus,
   Plus,
   Repeat,
   Search,
@@ -15,7 +18,11 @@ import { useAuth } from "@/components/AuthContext";
 import { useToast } from "@/components/ToastProvider";
 import {
   FREQUENCY_OPTIONS,
+  PRIORITY_STYLES,
+  SIMPLE_PRIORITIES,
   formatFrequencyLabel,
+  normalizePriority,
+  type SimplePriority,
   type TaskCategory,
   type TaskPriority,
 } from "@/lib/constants";
@@ -39,6 +46,20 @@ interface TaskItem {
   url: string | null;
 }
 
+function PriorityBadge({ priority }: { priority: SimplePriority }) {
+  const s = PRIORITY_STYLES[priority];
+  return (
+    <span
+      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 shrink-0 ${s.badge}`}
+    >
+      {priority === "High" && <Flame className="w-3 h-3" />}
+      {priority === "Medium" && <Minus className="w-3 h-3" />}
+      {priority === "Low" && <ArrowDown className="w-3 h-3" />}
+      {priority}
+    </span>
+  );
+}
+
 export default function TasksPage() {
   const { user, refreshTrigger, triggerRefresh } = useAuth();
   const { toast } = useToast();
@@ -52,6 +73,7 @@ export default function TasksPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskItem | null>(null);
   const [title, setTitle] = useState("");
+  const [priority, setPriority] = useState<SimplePriority>("Medium");
   const [dueDate, setDueDate] = useState("");
   const [dueTime, setDueTime] = useState("18:00");
   const [frequencyPreset, setFrequencyPreset] = useState<number | "custom">(0);
@@ -90,6 +112,7 @@ export default function TasksPage() {
   function openEditTaskDrawer(t: TaskItem) {
     setEditingTask(t);
     setTitle(t.title);
+    setPriority(normalizePriority(t.priority));
     setDueDate(t.dueDate || (t.dueAt ? utcToZonedDateStr(t.dueAt, tz) : ""));
     setDueTime(t.dueTime || (t.dueAt ? utcToZonedTimeStr(t.dueAt, tz) : "18:00"));
     const freq = t.reminderFrequencyMinutes || 0;
@@ -118,6 +141,7 @@ export default function TasksPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: title.trim(),
+          priority,
           dueDate: dueDate || null,
           dueTime: dueDate ? dueTime || "18:00" : null,
           reminderFrequencyMinutes: freqMinutes,
@@ -220,7 +244,7 @@ export default function TasksPage() {
         </div>
       </div>
 
-      {/* Clean Task List */}
+      {/* Priority-Highlighted Task List */}
       {loading ? (
         <div className="h-44 rounded-3xl surface-card animate-pulse" />
       ) : tasksList.length === 0 ? (
@@ -240,10 +264,15 @@ export default function TasksPage() {
               task.dueAt &&
               new Date(task.dueAt) < new Date();
             const freqLabel = formatFrequencyLabel(task.reminderFrequencyMinutes);
+            const prio = normalizePriority(task.priority);
+            const pStyle = PRIORITY_STYLES[prio];
+
             return (
               <div
                 key={task.id}
-                className="surface-card rounded-3xl p-4 flex items-center justify-between gap-3"
+                className={`surface-card rounded-3xl p-4 flex items-center justify-between gap-3 ${
+                  task.status === "pending" ? pStyle.cardBorder : ""
+                }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
                   <button
@@ -252,7 +281,11 @@ export default function TasksPage() {
                     className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
                       task.status === "completed"
                         ? "bg-emerald-600 border-emerald-600 text-white"
-                        : "border-[var(--border-strong)] hover:border-indigo-500"
+                        : prio === "High"
+                        ? "border-rose-500/70 hover:bg-rose-500/10"
+                        : prio === "Low"
+                        ? "border-teal-500/70 hover:bg-teal-500/10"
+                        : "border-indigo-500/70 hover:bg-indigo-500/10"
                     }`}
                     aria-label={
                       task.status === "pending" ? "Mark complete" : "Reopen"
@@ -263,17 +296,20 @@ export default function TasksPage() {
 
                   <div
                     onClick={() => openEditTaskDrawer(task)}
-                    className="min-w-0 flex-1 cursor-pointer space-y-0.5"
+                    className="min-w-0 flex-1 cursor-pointer space-y-1"
                   >
-                    <p
-                      className={`text-sm font-medium truncate ${
-                        task.status === "completed"
-                          ? "line-through text-[var(--text-muted)]"
-                          : ""
-                      }`}
-                    >
-                      {task.title}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p
+                        className={`text-sm font-medium truncate ${
+                          task.status === "completed"
+                            ? "line-through text-[var(--text-muted)]"
+                            : ""
+                        }`}
+                      >
+                        {task.title}
+                      </p>
+                      <PriorityBadge priority={prio} />
+                    </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       {task.dueAt && (
                         <span
@@ -359,7 +395,7 @@ export default function TasksPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
                     Date
                   </label>
@@ -367,10 +403,10 @@ export default function TasksPage() {
                     type="date"
                     value={dueDate}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <label className="text-xs font-medium text-[var(--text-secondary)]">
                     Time
                   </label>
@@ -378,8 +414,43 @@ export default function TasksPage() {
                     type="time"
                     value={dueTime}
                     onChange={(e) => setDueTime(e.target.value)}
-                    className="w-full rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    className="w-full min-w-0 appearance-none rounded-2xl px-3 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
                   />
+                </div>
+              </div>
+
+              {/* Priority Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-[var(--text-secondary)]">
+                  Priority
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {SIMPLE_PRIORITIES.map((p) => {
+                    const selected = priority === p;
+                    const activeStyle =
+                      p === "High"
+                        ? "bg-rose-600 text-white border-rose-600"
+                        : p === "Medium"
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-teal-600 text-white border-teal-600";
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPriority(p)}
+                        className={`py-2.5 rounded-2xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                          selected
+                            ? activeStyle
+                            : "bg-[var(--bg-app)] border-[var(--border-subtle)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {p === "High" && <Flame className="w-3.5 h-3.5" />}
+                        {p === "Medium" && <Minus className="w-3.5 h-3.5" />}
+                        {p === "Low" && <ArrowDown className="w-3.5 h-3.5" />}
+                        {p}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

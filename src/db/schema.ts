@@ -50,6 +50,7 @@ export const jobs = pgTable(
     experienceRequirement: text("experience_requirement"),
     notes: text("notes"),
     status: text("status").default("Saved").notNull(),
+    priority: text("priority").default("Medium").notNull(),
     manualExpirationOverride: boolean("manual_expiration_override")
       .default(false)
       .notNull(),
@@ -138,6 +139,7 @@ export const reminders = pgTable(
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
     jobId: uuid("job_id").references(() => jobs.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
+    priority: text("priority").default("Medium").notNull(),
     scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
     status: text("status").default("pending").notNull(),
     title: text("title").notNull(),
@@ -191,6 +193,7 @@ export const notificationLogs = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     actionUrl: text("action_url").notNull(),
+    priority: text("priority").default("Medium").notNull(),
     deliveryChannel: text("delivery_channel").default("web_push").notNull(),
     deliveryStatus: text("delivery_status").notNull(),
     errorMessage: text("error_message"),

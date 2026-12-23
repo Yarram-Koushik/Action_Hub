@@ -8,6 +8,7 @@ import {
   RECURRENCE_OPTIONS,
   TASK_CATEGORIES,
   TASK_PRIORITIES,
+  type RecurrenceConfig,
 } from "@/lib/constants";
 import { syncTaskReminders } from "@/lib/reminders-engine";
 import { getTodayDateStr, zonedDateTimeToUtc } from "@/lib/timezone";
@@ -25,6 +26,12 @@ const reminderConfigSchema = z.object({
   customIso: z.string().optional(),
 });
 
+const recurrenceConfigSchema = z.object({
+  consecutiveDays: z.number().int().min(1).max(365).optional(),
+  remainingDays: z.number().int().min(0).max(365).optional(),
+  customDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+});
+
 const createTaskSchema = z.object({
   title: z.string().trim().min(1, "Task title is required").max(220),
   description: z.string().trim().max(2000).nullable().optional(),
@@ -35,6 +42,7 @@ const createTaskSchema = z.object({
   reminderOffsets: z.array(reminderConfigSchema).optional(),
   reminderFrequencyMinutes: z.number().int().min(0).max(1440).optional(),
   recurrence: z.enum(RECURRENCE_OPTIONS).optional(),
+  recurrenceConfig: recurrenceConfigSchema.optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
   url: z.string().trim().max(1000).nullable().optional(),
   linkedJobId: z.string().uuid().nullable().optional(),
@@ -50,6 +58,7 @@ export async function GET(req: Request) {
   const db = await getDb();
   const url = new URL(req.url);
   const statusFilter = url.searchParams.get("status") || "all";
+  const scopeFilter = url.searchParams.get("scope") || "all";
   const categoryFilter = url.searchParams.get("category") || "all";
   const priorityFilter = url.searchParams.get("priority") || "all";
   const deadlineFilter = url.searchParams.get("deadline") || "all";
@@ -77,7 +86,23 @@ export async function GET(req: Request) {
   const now = new Date();
 
   const filtered = userTasks.filter((t) => {
-    if (statusFilter !== "all" && t.status !== statusFilter) return false;
+    if (statusFilter === "everyday") {
+      if (t.status !== "pending" || t.recurrence === "none") return false;
+    } else if (statusFilter !== "all" && t.status !== statusFilter) {
+      return false;
+    }
+
+    // In "today" scope (To Do tab), hide future-scheduled recurring instances until their day arrives
+    if (
+      scopeFilter === "today" &&
+      t.status === "pending" &&
+      t.recurrence !== "none" &&
+      t.dueDate &&
+      t.dueDate > todayStr
+    ) {
+      return false;
+    }
+
     if (categoryFilter !== "all" && t.category !== categoryFilter) return false;
     if (priorityFilter !== "all" && t.priority !== priorityFilter) return false;
 
@@ -129,7 +154,28 @@ export async function POST(req: Request) {
       );
     }
 
-    const dueDate = parsed.data.dueDate?.trim() || null;
+    const recurrence = parsed.data.recurrence || "none";
+    const rawConfig: RecurrenceConfig = parsed.data.recurrenceConfig || {};
+    let dueDate = parsed.data.dueDate?.trim() || null;
+
+    const normalizedConfig: RecurrenceConfig = {};
+    if (recurrence === "consecutive_days") {
+      const days = rawConfig.consecutiveDays ?? 5;
+      normalizedConfig.consecutiveDays = days;
+      normalizedConfig.remainingDays = days;
+    } else if (recurrence === "custom_dates") {
+      const combined = Array.from(
+        new Set([...(rawConfig.customDates || []), ...(dueDate ? [dueDate] : [])])
+      ).sort();
+      normalizedConfig.customDates = combined;
+      if (!dueDate && combined.length > 0) {
+        dueDate = combined[0];
+      } else if (dueDate && combined.length > 0 && combined[0] < dueDate) {
+        // Keep the earliest selected custom date as the active occurrence if user didn't force another
+        dueDate = combined[0];
+      }
+    }
+
     const dueTime = parsed.data.dueTime?.trim() || (dueDate ? "18:00" : null);
     const dueAt = zonedDateTimeToUtc(dueDate, dueTime, user.timezone);
     const reminderOffsets =
@@ -150,7 +196,8 @@ export async function POST(req: Request) {
         dueAt,
         reminderOffsets,
         reminderFrequencyMinutes: parsed.data.reminderFrequencyMinutes ?? 0,
-        recurrence: parsed.data.recurrence || "none",
+        recurrence,
+        recurrenceConfig: normalizedConfig,
         status: "pending",
         notes: parsed.data.notes || null,
         url: parsed.data.url ? sanitizeUrl(parsed.data.url) : null,

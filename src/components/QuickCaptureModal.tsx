@@ -6,11 +6,13 @@ import {
   ArrowDown,
   Briefcase,
   Calendar,
+  CalendarDays,
   CheckSquare,
   ClipboardPaste,
   Clock,
   Flame,
   Minus,
+  Plus,
   Repeat,
   X,
 } from "lucide-react";
@@ -20,11 +22,16 @@ import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastProvider";
 import {
   FREQUENCY_OPTIONS,
+  RECURRENCE_DROPDOWN_OPTIONS,
+  RECURRENCE_OPTIONS,
   SIMPLE_PRIORITIES,
+  type RecurrenceConfig,
   type SimplePriority,
 } from "@/lib/constants";
 import type { ParsedQuickCapture } from "@/lib/quick-capture-parser";
 import { unlockAlarmAudio } from "@/lib/alarm-sound";
+
+type RecurrenceOption = (typeof RECURRENCE_OPTIONS)[number];
 
 interface QuickCaptureModalProps {
   open: boolean;
@@ -53,6 +60,10 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
   const [priority, setPriority] = useState<SimplePriority>("Medium");
   const [frequencyPreset, setFrequencyPreset] = useState<number | "custom">(30);
   const [customMinutes, setCustomMinutes] = useState("20");
+  const [recurrence, setRecurrence] = useState<RecurrenceOption>("none");
+  const [consecutiveDays, setConsecutiveDays] = useState("5");
+  const [customDateInput, setCustomDateInput] = useState(defaultInit.date);
+  const [customDates, setCustomDates] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -104,6 +115,17 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
     }
   }
 
+  function handleAddCustomDate() {
+    if (!customDateInput) return;
+    setCustomDates((prev) =>
+      prev.includes(customDateInput) ? prev : [...prev, customDateInput].sort()
+    );
+  }
+
+  function handleRemoveCustomDate(d: string) {
+    setCustomDates((prev) => prev.filter((item) => item !== d));
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     const raw = inputText.trim();
@@ -152,6 +174,28 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
         }
         toast(`Saved ${priority} priority Job!`, "success");
       } else {
+        let effectiveDueDate = dateStr || null;
+        let recurrenceConfig: RecurrenceConfig = {};
+
+        if (recurrence === "consecutive_days") {
+          const daysCount = Math.max(
+            2,
+            Math.min(365, Number.parseInt(consecutiveDays || "5", 10) || 5)
+          );
+          recurrenceConfig = { consecutiveDays: daysCount };
+        } else if (recurrence === "custom_dates") {
+          const mergedDates =
+            customDates.length > 0
+              ? [...customDates].sort()
+              : dateStr
+              ? [dateStr]
+              : [];
+          if (mergedDates.length > 0) {
+            effectiveDueDate = mergedDates[0];
+          }
+          recurrenceConfig = { customDates: mergedDates };
+        }
+
         const res = await fetch("/api/tasks", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -159,11 +203,13 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
             title: parsed?.title || raw,
             category: parsed?.category || "Personal",
             priority,
-            dueDate: dateStr || null,
-            dueTime: dateStr ? timeStr || "18:00" : null,
+            dueDate: effectiveDueDate,
+            dueTime: effectiveDueDate ? timeStr || "18:00" : null,
             url: parsed?.url || null,
             reminderFrequencyMinutes: effectiveFrequencyMinutes,
-            reminderOffsets: dateStr ? [{ kind: "at_time" }] : [],
+            reminderOffsets: effectiveDueDate ? [{ kind: "at_time" }] : [],
+            recurrence,
+            recurrenceConfig,
           }),
         });
         const data = await res.json();
@@ -172,9 +218,21 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
           setSaving(false);
           return;
         }
-        toast(`Saved ${priority} priority Task!`, "success");
+        toast(
+          recurrence !== "none"
+            ? `Saved ${priority} priority recurring Task!`
+            : `Saved ${priority} priority Task!`,
+          "success"
+        );
       }
 
+      setInputText("");
+      setParsed(null);
+      setOverrideKind("auto");
+      setPriority("Medium");
+      setRecurrence("none");
+      setConsecutiveDays("5");
+      setCustomDates([]);
       triggerRefresh();
       onClose();
     } finally {
@@ -388,6 +446,98 @@ export function QuickCaptureModal({ open, onClose }: QuickCaptureModalProps) {
                 : " (one-time alert)."}
             </p>
           </div>
+
+          {/* 5. Repeat Days / Schedule Tag (Tasks) */}
+          {detectedKind === "task" && (
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                <CalendarDays className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                Repeat Days / Schedule
+              </label>
+              <select
+                aria-label="Repeat Days Schedule"
+                value={recurrence}
+                onChange={(e) => {
+                  const next = e.target.value as RecurrenceOption;
+                  setRecurrence(next);
+                  if (
+                    next === "custom_dates" &&
+                    customDates.length === 0 &&
+                    dateStr
+                  ) {
+                    setCustomDates([dateStr]);
+                  }
+                }}
+                className="w-full rounded-2xl px-3.5 py-3 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)] focus:outline-none focus:border-indigo-500"
+              >
+                {RECURRENCE_DROPDOWN_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              {recurrence === "consecutive_days" && (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <input
+                    type="number"
+                    min={2}
+                    max={365}
+                    value={consecutiveDays}
+                    onChange={(e) => setConsecutiveDays(e.target.value)}
+                    placeholder="Days (e.g. 5)"
+                    className="w-28 rounded-2xl px-3.5 py-2.5 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                  />
+                  <span className="text-xs text-[var(--text-muted)]">
+                    consecutive days starting from selected date
+                  </span>
+                </div>
+              )}
+
+              {recurrence === "custom_dates" && (
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={customDateInput}
+                      onChange={(e) => setCustomDateInput(e.target.value)}
+                      className="flex-1 min-w-0 appearance-none rounded-2xl px-3 py-2 text-sm bg-[var(--bg-app)] border border-[var(--border-subtle)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomDate}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-2xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-500 shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Date
+                    </button>
+                  </div>
+                  {customDates.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {customDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => handleRemoveCustomDate(d)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-400 border border-indigo-500/25 hover:bg-rose-500/15 hover:text-rose-400 transition"
+                          title="Tap to remove date"
+                        >
+                          {d}
+                          <X className="w-3 h-3" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {recurrence !== "none" && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Done for the day moves to Done; active schedule stays in Everyday for the next day.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Save Button */}
           <button

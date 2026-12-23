@@ -8,11 +8,12 @@ import {
   RECURRENCE_OPTIONS,
   TASK_CATEGORIES,
   TASK_PRIORITIES,
+  type RecurrenceConfig,
   type RecurrenceOption,
 } from "@/lib/constants";
 import { syncTaskReminders } from "@/lib/reminders-engine";
 import {
-  computeNextRecurrenceDateStr,
+  computeNextRecurrence,
   zonedDateTimeToUtc,
 } from "@/lib/timezone";
 import { sanitizeUrl } from "@/lib/url-utils";
@@ -29,6 +30,12 @@ const reminderConfigSchema = z.object({
   customIso: z.string().optional(),
 });
 
+const recurrenceConfigSchema = z.object({
+  consecutiveDays: z.number().int().min(1).max(365).optional(),
+  remainingDays: z.number().int().min(0).max(365).optional(),
+  customDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+});
+
 const patchTaskSchema = z.object({
   action: z.enum(["complete", "reopen", "reschedule", "duplicate"]).optional(),
   title: z.string().trim().min(1).max(220).optional(),
@@ -40,6 +47,7 @@ const patchTaskSchema = z.object({
   reminderOffsets: z.array(reminderConfigSchema).optional(),
   reminderFrequencyMinutes: z.number().int().min(0).max(1440).optional(),
   recurrence: z.enum(RECURRENCE_OPTIONS).optional(),
+  recurrenceConfig: recurrenceConfigSchema.optional(),
   status: z.enum(["pending", "completed"]).optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
   url: z.string().trim().max(1000).nullable().optional(),
@@ -92,7 +100,9 @@ export async function PATCH(
           dueTime: existing.dueTime,
           dueAt: existing.dueAt,
           reminderOffsets: existing.reminderOffsets,
+          reminderFrequencyMinutes: existing.reminderFrequencyMinutes,
           recurrence: existing.recurrence,
+          recurrenceConfig: existing.recurrenceConfig,
           status: "pending",
           notes: existing.notes,
           url: existing.url,
@@ -116,6 +126,14 @@ export async function PATCH(
     if (parsed.data.category !== undefined) updates.category = parsed.data.category;
     if (parsed.data.priority !== undefined) updates.priority = parsed.data.priority;
     if (parsed.data.recurrence !== undefined) updates.recurrence = parsed.data.recurrence;
+    if (parsed.data.recurrenceConfig !== undefined) {
+      const nextRec = parsed.data.recurrence ?? existing.recurrence;
+      const cfg: RecurrenceConfig = { ...parsed.data.recurrenceConfig };
+      if (nextRec === "consecutive_days" && cfg.consecutiveDays && cfg.remainingDays === undefined) {
+        cfg.remainingDays = cfg.consecutiveDays;
+      }
+      updates.recurrenceConfig = cfg;
+    }
     if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes;
     if (parsed.data.url !== undefined) {
       updates.url = parsed.data.url ? sanitizeUrl(parsed.data.url) : null;
@@ -174,36 +192,45 @@ export async function PATCH(
       existing.status !== "completed" &&
       updated.recurrence !== "none"
     ) {
-      const nextDateStr = computeNextRecurrenceDateStr(
+      const { nextDateStr, nextConfig } = computeNextRecurrence(
         updated.dueDate,
         updated.recurrence as RecurrenceOption,
+        updated.recurrenceConfig as RecurrenceConfig,
         user.timezone
       );
-      const nextTimeStr = updated.dueTime || "09:00";
-      const nextDueAt = zonedDateTimeToUtc(nextDateStr, nextTimeStr, user.timezone);
-      const [createdNext] = await db
-        .insert(tasks)
-        .values({
-          userId: user.id,
-          title: updated.title,
-          description: updated.description,
-          category: updated.category,
-          priority: updated.priority,
-          dueDate: nextDateStr,
-          dueTime: nextTimeStr,
-          dueAt: nextDueAt,
-          reminderOffsets: updated.reminderOffsets,
-          recurrence: updated.recurrence,
-          status: "pending",
-          notes: updated.notes,
-          url: updated.url,
-          linkedJobId: updated.linkedJobId,
-          isFocus: false,
-        })
-        .returning();
 
-      await syncTaskReminders(createdNext, user);
-      nextRecurringTask = createdNext;
+      if (nextDateStr) {
+        const nextTimeStr = updated.dueTime || "09:00";
+        const nextDueAt = zonedDateTimeToUtc(nextDateStr, nextTimeStr, user.timezone);
+        const [createdNext] = await db
+          .insert(tasks)
+          .values({
+            userId: user.id,
+            title: updated.title,
+            description: updated.description,
+            category: updated.category,
+            priority: updated.priority,
+            dueDate: nextDateStr,
+            dueTime: nextTimeStr,
+            dueAt: nextDueAt,
+            reminderOffsets:
+              Array.isArray(updated.reminderOffsets) && updated.reminderOffsets.length > 0
+                ? updated.reminderOffsets
+                : [{ kind: "at_time" }],
+            reminderFrequencyMinutes: updated.reminderFrequencyMinutes,
+            recurrence: updated.recurrence,
+            recurrenceConfig: nextConfig,
+            status: "pending",
+            notes: updated.notes,
+            url: updated.url,
+            linkedJobId: updated.linkedJobId,
+            isFocus: false,
+          })
+          .returning();
+
+        await syncTaskReminders(createdNext, user);
+        nextRecurringTask = createdNext;
+      }
     }
 
     return NextResponse.json({ task: updated, nextRecurringTask });

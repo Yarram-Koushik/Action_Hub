@@ -3,8 +3,13 @@ import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { jobs, reminders, tasks } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
+import { type RecurrenceConfig, type RecurrenceOption } from "@/lib/constants";
 import { autoExpireUserJobs } from "@/lib/job-maintenance";
-import { utcToZonedDateStr, utcToZonedTimeStr } from "@/lib/timezone";
+import {
+  projectFutureRecurrenceDates,
+  utcToZonedDateStr,
+  utcToZonedTimeStr,
+} from "@/lib/timezone";
 
 export async function GET() {
   const user = await getSessionUser();
@@ -31,25 +36,68 @@ export async function GET() {
       ),
   ]);
 
-  const events = [
-    ...userTasks
-      .filter((t) => t.dueDate || t.dueAt)
-      .map((t) => ({
-        id: `task-${t.id}`,
+  const taskEvents = userTasks
+    .filter((t) => t.dueDate || t.dueAt)
+    .map((t) => ({
+      id: `task-${t.id}`,
+      entityId: t.id,
+      kind: "task" as const,
+      title: t.title,
+      category: t.category,
+      priority: t.priority,
+      status: t.status,
+      dateStr: t.dueDate || utcToZonedDateStr(t.dueAt, tz),
+      timeStr: t.dueTime || (t.dueAt ? utcToZonedTimeStr(t.dueAt, tz) : "09:00"),
+      isoAt: t.dueAt ? t.dueAt.toISOString() : null,
+      url: t.url,
+      description: t.description,
+      linkedJobId: t.linkedJobId,
+      reminderFrequencyMinutes: t.reminderFrequencyMinutes,
+      recurrence: t.recurrence,
+    }));
+
+  // Project upcoming recurring dates onto the calendar for active repeating tasks
+  const projectedTaskEvents = userTasks
+    .filter(
+      (t) =>
+        t.status === "pending" &&
+        t.recurrence !== "none" &&
+        (t.dueDate || t.dueAt)
+    )
+    .flatMap((t) => {
+      const startDate = t.dueDate || utcToZonedDateStr(t.dueAt, tz);
+      const timeStr =
+        t.dueTime || (t.dueAt ? utcToZonedTimeStr(t.dueAt, tz) : "09:00");
+      const futureDates = projectFutureRecurrenceDates(
+        startDate,
+        t.recurrence as RecurrenceOption,
+        t.recurrenceConfig as RecurrenceConfig,
+        tz,
+        35
+      );
+      return futureDates.map((d) => ({
+        id: `task-${t.id}-proj-${d}`,
         entityId: t.id,
         kind: "task" as const,
         title: t.title,
         category: t.category,
         priority: t.priority,
-        status: t.status,
-        dateStr: t.dueDate || utcToZonedDateStr(t.dueAt, tz),
-        timeStr: t.dueTime || (t.dueAt ? utcToZonedTimeStr(t.dueAt, tz) : "09:00"),
-        isoAt: t.dueAt ? t.dueAt.toISOString() : null,
+        status: "pending",
+        dateStr: d,
+        timeStr,
+        isoAt: null,
         url: t.url,
         description: t.description,
         linkedJobId: t.linkedJobId,
         reminderFrequencyMinutes: t.reminderFrequencyMinutes,
-      })),
+        recurrence: t.recurrence,
+        isProjected: true,
+      }));
+    });
+
+  const events = [
+    ...taskEvents,
+    ...projectedTaskEvents,
     ...userJobs
       .filter((j) => j.remindAt || j.applicationDeadline)
       .map((j) => {
@@ -80,7 +128,7 @@ export async function GET() {
       kind: "reminder" as const,
       title: `Reminder: ${r.title}`,
       category: "Important Follow-ups" as const,
-      priority: "Medium" as const,
+      priority: r.priority || "Medium",
       status: r.status,
       dateStr: utcToZonedDateStr(r.scheduledAt, tz),
       timeStr: utcToZonedTimeStr(r.scheduledAt, tz),

@@ -1,6 +1,10 @@
 import { formatInTimeZone, fromZonedTime, toZonedTime } from "date-fns-tz";
 import { addDays, addMonths, addWeeks, format } from "date-fns";
-import { DEFAULT_TIMEZONE, type RecurrenceOption } from "./constants";
+import {
+  DEFAULT_TIMEZONE,
+  type RecurrenceConfig,
+  type RecurrenceOption,
+} from "./constants";
 
 export function getGreeting(timezone: string = DEFAULT_TIMEZONE): string {
   const hourStr = formatInTimeZone(new Date(), timezone, "H");
@@ -70,31 +74,116 @@ export function utcToZonedTimeStr(
   return formatInTimeZone(d, timezone, "HH:mm");
 }
 
+export function computeNextRecurrence(
+  currentDateStr: string | null | undefined,
+  recurrence: RecurrenceOption,
+  recurrenceConfig: RecurrenceConfig | null | undefined,
+  timezone: string = DEFAULT_TIMEZONE
+): { nextDateStr: string | null; nextConfig: RecurrenceConfig } {
+  const todayStr = getTodayDateStr(timezone);
+  const current = currentDateStr || todayStr;
+  // Advance from max(current, today) so overdue recurring tasks schedule cleanly into the future
+  const baseDateStr = current > todayStr ? current : todayStr;
+  const baseUtc = fromZonedTime(`${baseDateStr}T12:00:00`, timezone);
+  const zoned = toZonedTime(baseUtc, timezone);
+  const cfg: RecurrenceConfig = recurrenceConfig ? { ...recurrenceConfig } : {};
+
+  switch (recurrence) {
+    case "daily":
+      return {
+        nextDateStr: format(addDays(zoned, 1), "yyyy-MM-dd"),
+        nextConfig: cfg,
+      };
+    case "alternate_days":
+      return {
+        nextDateStr: format(addDays(zoned, 2), "yyyy-MM-dd"),
+        nextConfig: cfg,
+      };
+    case "consecutive_days": {
+      const currentRemaining =
+        cfg.remainingDays ?? cfg.consecutiveDays ?? 1;
+      const nextRemaining = currentRemaining - 1;
+      if (nextRemaining <= 0) {
+        return { nextDateStr: null, nextConfig: { ...cfg, remainingDays: 0 } };
+      }
+      return {
+        nextDateStr: format(addDays(zoned, 1), "yyyy-MM-dd"),
+        nextConfig: { ...cfg, remainingDays: nextRemaining },
+      };
+    }
+    case "weekly":
+      return {
+        nextDateStr: format(addWeeks(zoned, 1), "yyyy-MM-dd"),
+        nextConfig: cfg,
+      };
+    case "monthly":
+      return {
+        nextDateStr: format(addMonths(zoned, 1), "yyyy-MM-dd"),
+        nextConfig: cfg,
+      };
+    case "custom_dates": {
+      const sorted = Array.from(new Set(cfg.customDates || [])).sort();
+      const nextDate = sorted.find((d) => d > current && d >= todayStr) || null;
+      return { nextDateStr: nextDate, nextConfig: cfg };
+    }
+    default:
+      return { nextDateStr: null, nextConfig: cfg };
+  }
+}
+
 export function computeNextRecurrenceDateStr(
   currentDateStr: string | null | undefined,
   recurrence: RecurrenceOption,
   timezone: string = DEFAULT_TIMEZONE
 ): string {
-  const baseDateStr = currentDateStr || getTodayDateStr(timezone);
-  const baseUtc = fromZonedTime(`${baseDateStr}T12:00:00`, timezone);
-  const zoned = toZonedTime(baseUtc, timezone);
+  return (
+    computeNextRecurrence(currentDateStr, recurrence, undefined, timezone)
+      .nextDateStr || getTodayDateStr(timezone)
+  );
+}
 
-  let nextZoned: Date;
-  switch (recurrence) {
-    case "daily":
-      nextZoned = addDays(zoned, 1);
-      break;
-    case "weekly":
-      nextZoned = addWeeks(zoned, 1);
-      break;
-    case "monthly":
-      nextZoned = addMonths(zoned, 1);
-      break;
-    default:
-      nextZoned = zoned;
+export function projectFutureRecurrenceDates(
+  startDateStr: string,
+  recurrence: RecurrenceOption,
+  recurrenceConfig: RecurrenceConfig | null | undefined,
+  timezone: string = DEFAULT_TIMEZONE,
+  horizonDays: number = 35
+): string[] {
+  if (!startDateStr || recurrence === "none") return [];
+
+  if (recurrence === "custom_dates") {
+    const sorted = Array.from(new Set(recurrenceConfig?.customDates || [])).sort();
+    return sorted.filter((d) => d > startDateStr);
   }
 
-  return format(nextZoned, "yyyy-MM-dd");
+  const dates: string[] = [];
+  const baseUtc = fromZonedTime(`${startDateStr}T12:00:00`, timezone);
+  let cursor = toZonedTime(baseUtc, timezone);
+  const limit =
+    recurrence === "consecutive_days"
+      ? Math.max(0, (recurrenceConfig?.remainingDays ?? recurrenceConfig?.consecutiveDays ?? 1) - 1)
+      : 16;
+
+  const endBoundary = format(
+    addDays(toZonedTime(fromZonedTime(`${getTodayDateStr(timezone)}T12:00:00`, timezone), timezone), horizonDays),
+    "yyyy-MM-dd"
+  );
+
+  for (let i = 0; i < limit; i++) {
+    if (recurrence === "daily" || recurrence === "consecutive_days") {
+      cursor = addDays(cursor, 1);
+    } else if (recurrence === "alternate_days") {
+      cursor = addDays(cursor, 2);
+    } else if (recurrence === "weekly") {
+      cursor = addWeeks(cursor, 1);
+    } else if (recurrence === "monthly") {
+      cursor = addMonths(cursor, 1);
+    }
+    const str = format(cursor, "yyyy-MM-dd");
+    if (str > endBoundary) break;
+    dates.push(str);
+  }
+  return dates;
 }
 
 export function formatDeadlineLabel(

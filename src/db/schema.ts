@@ -9,7 +9,7 @@ import {
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
-import type { ReminderConfig } from "@/lib/constants";
+import type { RecurrenceConfig, ReminderConfig } from "@/lib/constants";
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -110,6 +110,10 @@ export const tasks = pgTable(
       .default(0)
       .notNull(),
     recurrence: text("recurrence").default("none").notNull(),
+    recurrenceConfig: jsonb("recurrence_config")
+      .$type<RecurrenceConfig>()
+      .default({})
+      .notNull(),
     status: text("status").default("pending").notNull(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     notes: text("notes"),

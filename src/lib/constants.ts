@@ -71,8 +71,61 @@ export function normalizePriority(p?: string | null): SimplePriority {
   return "Medium";
 }
 
-export const RECURRENCE_OPTIONS = ["none", "daily", "weekly", "monthly"] as const;
+export const RECURRENCE_OPTIONS = [
+  "none",
+  "daily",
+  "alternate_days",
+  "consecutive_days",
+  "weekly",
+  "monthly",
+  "custom_dates",
+] as const;
 export type RecurrenceOption = (typeof RECURRENCE_OPTIONS)[number];
+
+export interface RecurrenceConfig {
+  consecutiveDays?: number;
+  remainingDays?: number;
+  customDates?: string[];
+}
+
+export const RECURRENCE_DROPDOWN_OPTIONS: Array<{
+  value: RecurrenceOption;
+  label: string;
+}> = [
+  { value: "none", label: "Only on selected date" },
+  { value: "daily", label: "Daily (Every day)" },
+  { value: "alternate_days", label: "Alternate Days (Every 2 days)" },
+  { value: "consecutive_days", label: "Consecutive Days (Continuous)" },
+  { value: "weekly", label: "Every Week" },
+  { value: "monthly", label: "Every Month" },
+  { value: "custom_dates", label: "Custom Dates" },
+];
+
+export function formatRecurrenceLabel(
+  recurrence: string | null | undefined,
+  config?: RecurrenceConfig | null
+): string {
+  switch (recurrence) {
+    case "daily":
+      return "Daily";
+    case "alternate_days":
+      return "Alternate Days";
+    case "consecutive_days": {
+      const rem = config?.remainingDays ?? config?.consecutiveDays;
+      return rem ? `Consecutive (${rem}d left)` : "Consecutive Days";
+    }
+    case "weekly":
+      return "Weekly";
+    case "monthly":
+      return "Monthly";
+    case "custom_dates": {
+      const count = config?.customDates?.length ?? 0;
+      return count > 0 ? `Custom (${count} dates)` : "Custom Dates";
+    }
+    default:
+      return "";
+  }
+}
 
 export const REMINDER_PRESETS = [
   { kind: "at_time", label: "At scheduled time", offsetMinutes: 0 },

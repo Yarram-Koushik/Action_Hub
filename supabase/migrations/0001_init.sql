@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS "tasks" (
   "reminder_offsets" jsonb DEFAULT '[]'::jsonb NOT NULL,
   "reminder_frequency_minutes" integer DEFAULT 0 NOT NULL,
   "recurrence" text DEFAULT 'none' NOT NULL,
+  "recurrence_config" jsonb DEFAULT '{}'::jsonb NOT NULL,
   "status" text DEFAULT 'pending' NOT NULL,
   "completed_at" timestamptz,
   "notes" text,
